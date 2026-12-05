@@ -128,7 +128,8 @@ def plot_gr_map(solidification, field, idx=None, save_path: Optional[str] = None
 ## ------------------------------------------------------------ microstructure
 
 def _grain_colormap(n, seed):
-    rng = np.random.default_rng(seed)
+    # Independent stream from the seed-placement RNG, otherwise colour would track position.
+    rng = np.random.default_rng([seed, 0xC0102])
     hues = rng.random(n)
     sat = 0.35 + 0.35 * rng.random(n)
     val = 0.70 + 0.28 * rng.random(n)
@@ -312,9 +313,9 @@ def plot_microstructure(solidification, view='transverse', idx=None, grain_spaci
         title_view = 'Transverse'
     else:
         ax.axhline(-field.meltpool_depth * _UM, color='k', lw=1.3)
-        ax.annotate('', xy=(0.97, 1.04), xytext=(0.80, 1.04), xycoords='axes fraction',
-                    arrowprops=dict(arrowstyle='->', color='k', lw=1.4))
-        ax.text(0.79, 1.04, 'scan direction', transform=ax.transAxes, ha='right', va='center', fontsize=9)
+        ax.annotate('', xy=(0.99, -0.16), xytext=(0.84, -0.16), xycoords='axes fraction',
+                    arrowprops=dict(arrowstyle='->', color='k', lw=1.4), annotation_clip=False)
+        ax.text(0.83, -0.16, 'scan direction', transform=ax.transAxes, ha='right', va='center', fontsize=9)
         ax.set_xlabel('X (µm)')
         title_view = 'Longitudinal'
 
