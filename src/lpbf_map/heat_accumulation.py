@@ -1,0 +1,224 @@
+"""
+Heat accumulation: effective preheat from earlier tracks, earlier layers and rescans.
+
+Composition, as in the rest of the package:
+
+    strategy = ScanStrategy(track_length=5e-3, interlayer_time=10.0, layers_before=50)
+    history  = ThermalHistory(material, params, strategy)
+    hot      = history.apply()                       # ProcessParameters with ambient_temperature = T_eff
+    pool     = MeltPool(material, hot)               # everything downstream sees the preheat
+
+Model (linear conduction, constant properties, so contributions superpose):
+
+  * Neighbouring tracks: instantaneous line source of A·P/v [J/m] on the surface of a half-space,
+        dT_track(r, tau) = (A P / v) / (2 pi k tau) · exp(-r² / (4 alpha tau)),   r = n·h
+  * Rescans: the same term at r = 0 with tau = m · rescan_delay.
+  * Earlier layers: instantaneous plane source of E'' = (1 + rescans)·A·P/(v·h) [J/m²] at depth d = j·t,
+    deposited tau = j·t_layer ago, below an adiabatic top surface:
+        dT_layer(d, tau) = 2 E'' / (rho C_p sqrt(4 pi alpha tau)) · exp(-d² / (4 alpha tau))
+    With `baseplate_sink`, the baseplate (part height H below the surface) is held at the ambient
+    temperature using the image series for an adiabatic-top / fixed-bottom slab.
+
+Limits: no latent heat, no temperature-dependent properties, no surface losses, powder treated
+as insulating, line sources treated as infinitely long. Intended for trends and screening.
+"""
+from dataclasses import dataclass, replace
+from typing import Optional, Union
+
+import numpy as np
+
+from .materials import Material
+from .parameters import ProcessParameters
+
+ArrayLike = Union[float, np.ndarray]
+_IMAGE_TERMS = 4
+_EIGEN_TERMS = 40
+
+
+@dataclass
+class ScanStrategy:
+    """
+    Scan-path and build-timing description used by ThermalHistory. Numeric fields may be arrays
+    that broadcast with the ProcessParameters grid (e.g. an interlayer-time sweep).
+
+    track_length:        length of one scan vector [m]
+    jump_time:           idle time between consecutive vectors (turnaround / jump) [s]
+    scan_pattern:        'bidirectional' (meander) or 'unidirectional'
+    evaluation_position: where along the current vector the preheat is evaluated, 0 = start, 1 = end
+    tracks_before:       number of earlier vectors in the current layer that are summed
+    interlayer_time:     time between the starts of consecutive layers [s]; None disables layer heating
+    layers_before:       number of layers already built under the current one
+    base_height:         part height below the first counted layer (e.g. supports) [m]
+    baseplate_sink:      hold the baseplate at the ambient temperature (else semi-infinite part)
+    rescan_count:        extra passes over each vector (0 = single scan)
+    rescan_delay:        time between passes over the same point [s]; None = one vector period
+    """
+    track_length: ArrayLike = 5e-3
+    jump_time: ArrayLike = 0.0
+    scan_pattern: str = 'bidirectional'
+    evaluation_position: float = 0.5
+    tracks_before: int = 20
+    interlayer_time: Optional[ArrayLike] = None
+    layers_before: int = 0
+    base_height: ArrayLike = 0.0
+    baseplate_sink: bool = True
+    rescan_count: int = 0
+    rescan_delay: Optional[ArrayLike] = None
+
+    def __post_init__(self):
+        if self.scan_pattern not in ('bidirectional', 'unidirectional'):
+            raise ValueError("scan_pattern must be 'bidirectional' or 'unidirectional'.")
+        if not 0.0 <= self.evaluation_position <= 1.0:
+            raise ValueError("evaluation_position must be within [0, 1].")
+        for name in ('track_length', 'jump_time', 'interlayer_time', 'base_height', 'rescan_delay'):
+            val = getattr(self, name)
+            if val is not None:
+                arr = np.asarray(val, dtype=float)
+                if np.any(arr < 0) or (name == 'track_length' and np.any(arr <= 0)):
+                    raise ValueError(f"{name} must be positive.")
+                setattr(self, name, arr)
+        if self.interlayer_time is not None and np.any(self.interlayer_time <= 0):
+            raise ValueError("interlayer_time must be > 0.")
+        for name in ('tracks_before', 'layers_before', 'rescan_count'):
+            if int(getattr(self, name)) < 0:
+                raise ValueError(f"{name} must be >= 0.")
+
+
+@dataclass
+class ThermalHistory:
+    """
+    Effective preheat seen by the current track. All results broadcast over the combined
+    Material × ProcessParameters × ScanStrategy grid.
+    """
+    material: Material
+    parameters: ProcessParameters
+    strategy: ScanStrategy
+
+    # ------------------------------------------------------------------ inputs
+    def _inputs(self):
+        p, m, s = self.parameters, self.material, self.strategy
+        if p.hatch_spacing is None:
+            raise ValueError("ThermalHistory needs ProcessParameters.hatch_spacing.")
+        if s.interlayer_time is not None and s.layers_before > 0 and p.layer_thickness is None:
+            raise ValueError("Layer heating needs ProcessParameters.layer_thickness.")
+        layer_t = p.layer_thickness if p.layer_thickness is not None else 0.0
+        delay = s.rescan_delay if s.rescan_delay is not None else np.nan
+        t_layer = s.interlayer_time if s.interlayer_time is not None else np.nan
+        names = ['A', 'P', 'v', 'h', 't', 'T0', 'k', 'rho', 'cp', 'alpha', 'Tm',
+                 'L', 'tj', 'H0', 'delay', 't_layer']
+        values = [m.absorptivity, p.laser_power, p.scan_speed, p.hatch_spacing, layer_t,
+                  p.ambient_temperature, m.thermal_conductivity, m.density, m.specific_heat,
+                  m.thermal_diffusivity, m.melting_temperature, s.track_length, s.jump_time,
+                  s.base_height, delay, t_layer]
+        arrays = np.broadcast_arrays(*[np.asarray(x, dtype=float) for x in values])
+        return dict(zip(names, arrays))
+
+    @property
+    def shape(self) -> tuple:
+        return self._inputs()['P'].shape
+
+    # ------------------------------------------------------------ contributions
+    @property
+    def track_rise(self) -> np.ndarray:
+        """ Temperature rise from earlier vectors in the current layer [K]. """
+        q, s = self._inputs(), self.strategy
+        n = s.tracks_before
+        if n == 0:
+            return np.zeros(q['P'].shape)
+        k = np.arange(1, n + 1).reshape((-1,) + (1,) * q['P'].ndim)
+        period = q['L'] / q['v'] + q['tj']
+        if s.scan_pattern == 'unidirectional':
+            tau = k * period
+        else:
+            pos = s.evaluation_position * q['L'] / q['v']
+            tau = np.where(k % 2 == 0, k * period, (k - 1) * period + 2 * pos + q['tj'])
+        tau = np.maximum(tau, 1e-9)
+        rise = (q['A'] * q['P'] / q['v']) / (2 * np.pi * q['k'] * tau) \
+            * np.exp(-(k * q['h']) ** 2 / (4 * q['alpha'] * tau))
+        return rise.sum(axis=0)
+
+    @property
+    def rescan_rise(self) -> np.ndarray:
+        """ Temperature rise at the start of the last pass from earlier passes over the same vector [K]. """
+        q, s = self._inputs(), self.strategy
+        if s.rescan_count == 0:
+            return np.zeros(q['P'].shape)
+        delay = np.where(np.isnan(q['delay']), q['L'] / q['v'] + q['tj'], q['delay'])
+        m = np.arange(1, s.rescan_count + 1).reshape((-1,) + (1,) * q['P'].ndim)
+        rise = (q['A'] * q['P'] / q['v']) / (2 * np.pi * q['k'] * np.maximum(m * delay, 1e-9))
+        return rise.sum(axis=0)
+
+    @property
+    def layer_rise(self) -> np.ndarray:
+        """ Temperature rise at the surface from earlier layers [K]. """
+        q, s = self._inputs(), self.strategy
+        if s.interlayer_time is None or s.layers_before == 0:
+            return np.zeros(q['P'].shape)
+        j = np.arange(1, s.layers_before + 1).reshape((-1,) + (1,) * q['P'].ndim)
+        tau = j * q['t_layer']
+        depth = j * q['t']
+        e_area = (1 + s.rescan_count) * q['A'] * q['P'] / (q['v'] * q['h'])
+        diff = 4 * q['alpha'] * tau
+        pref = e_area / (q['rho'] * q['cp'] * np.sqrt(np.pi * diff))
+
+        def g(x):
+            return pref * np.exp(-x ** 2 / diff)
+
+        if not s.baseplate_sink:
+            rise = 2 * g(depth)
+        else:
+            # Slab with adiabatic top (z = 0) and baseplate at z = H held at ambient.
+            # Short times: image series; long times: eigenfunction series (both converge fast there).
+            H = q['H0'] + s.layers_before * q['t']
+            images = np.zeros(np.broadcast(tau, H).shape)
+            for mm in range(-_IMAGE_TERMS, _IMAGE_TERMS + 1):
+                images = images + (-1) ** mm * (g(2 * mm * H + depth) + g(2 * mm * H - depth))
+            eigen = np.zeros_like(images)
+            for n in range(_EIGEN_TERMS):
+                lam = (n + 0.5) * np.pi / H
+                eigen = eigen + np.cos(lam * depth) * np.exp(-q['alpha'] * lam ** 2 * tau)
+            eigen = 2 * e_area / (q['rho'] * q['cp'] * H) * eigen
+            rise = np.where(q['alpha'] * tau / H ** 2 < 0.25, images, eigen)
+        return np.maximum(rise, 0.0).sum(axis=0)
+
+    # ------------------------------------------------------------------ results
+    @property
+    def preheat(self) -> np.ndarray:
+        """ Total temperature rise above ambient [K]. """
+        return self.track_rise + self.layer_rise + self.rescan_rise
+
+    @property
+    def exceeds_melting(self) -> np.ndarray:
+        """ True where the superposed preheat reaches the melting temperature (model invalid there). """
+        q = self._inputs()
+        return q['T0'] + self.preheat >= q['Tm']
+
+    @property
+    def effective_ambient_temperature(self) -> np.ndarray:
+        """ Ambient + preheat, capped 1 K below the melting temperature [K]. """
+        q = self._inputs()
+        return np.minimum(q['T0'] + self.preheat, q['Tm'] - 1.0)
+
+    def apply(self) -> ProcessParameters:
+        """ Returns a copy of the ProcessParameters with ambient_temperature = effective preheat. """
+        return replace(self.parameters, ambient_temperature=self.effective_ambient_temperature)
+
+    def preheat_curve(self, n_layers: int) -> np.ndarray:
+        """ Effective ambient temperature for layers 0..n_layers-1 (array: layer × grid shape). """
+        out = []
+        for n in range(n_layers):
+            hist = ThermalHistory(self.material, self.parameters, replace(self.strategy, layers_before=n))
+            out.append(hist.effective_ambient_temperature)
+        return np.asarray(out)
+
+    # -------------------------------------------------------------------- plots
+    def plot_preheat_curve(self, n_layers: int = 200, save_path: Optional[str] = None):
+        """ Effective preheat against layer number (scalar parameter sets only). """
+        from .heat_accumulation_plots import plot_preheat_curve
+        return plot_preheat_curve(self, n_layers, save_path=save_path)
+
+    def plot_map(self, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None,
+                 save_path: Optional[str] = None):
+        """ Contour of the effective ambient temperature over a 2D slice of the grid. """
+        from .heat_accumulation_plots import plot_preheat_map
+        return plot_preheat_map(self, x_axis, y_axis, fixed_indices, save_path=save_path)

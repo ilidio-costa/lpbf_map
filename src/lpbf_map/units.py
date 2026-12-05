@@ -17,7 +17,11 @@ PARAMETER_UNITS = {
     'boiling_temperature': 'K',
     'absorptivity': '%',
     'thermal_diffusivity': 'm²/s',
-    'electrical_resistivity': 'Ω·m'
+    'electrical_resistivity': 'Ω·m',
+    'interlayer_time': 's',
+    'jump_time': 's',
+    'rescan_delay': 's',
+    'track_length': 'm'
 }
 
 def get_parameter_formatting(param_name: str):

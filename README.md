@@ -44,7 +44,7 @@ pool = MeltPool(material=material, parameters=params)
 print(f"Width: {pool.width * 1e6:.1f} µm | Depth: {pool.depth * 1e6:.1f} µm")
 ```
 
-For complete worked examples, see the [examples/](examples/) directory (8 Jupyter notebooks covering materials, melt pool plots, printability maps, 3D safe zone evolution, and solidification/microstructure).
+For complete worked examples, see the [examples/](examples/) directory (9 Jupyter notebooks covering materials, melt pool plots, printability maps, 3D safe zone evolution, solidification/microstructure and heat accumulation).
 
 ---
 
@@ -119,6 +119,17 @@ grid_pool.solidification.plot_map('cooling_rate_mean', 'laser_power', 'scan_spee
 ```
 
 Optional material constants switch on the Hunt/Gäumann columnar-to-equiaxed transition (`cet_coefficient`, `cet_exponent`, `nucleation_density`) and a cell-spacing law $\lambda = a_s (G R)^{-n_s}$ (`spacing_coefficient`, `spacing_exponent`). See [`examples/08_Solidification_Microstructure.ipynb`](examples/08_Solidification_Microstructure.ipynb).
+
+### `ThermalHistory` — Heat Accumulation
+Superposes closed-form sources for earlier tracks, earlier layers (with a cooled baseplate) and rescans to give the effective preheat of the current track. `apply()` returns `ProcessParameters` with that preheat as `ambient_temperature`, so every other object uses it unchanged.
+
+```python
+from lpbf_map import ScanStrategy, ThermalHistory
+strategy = ScanStrategy(track_length=5e-3, interlayer_time=2.0, layers_before=300, rescan_count=0)
+history = ThermalHistory(material, params, strategy)   # params needs hatch_spacing (+ layer_thickness)
+pool = MeltPool(material, history.apply())
+history.plot_map('hatch_spacing', 'interlayer_time')   # strategy fields can be sweep axes too
+```
 
 ### `PrintabilitySpace` — The Orchestrator
 Evaluates a full parameter grid through the `DefectSuite` rules engine to classify every coordinate as Safe or Defective.
@@ -264,6 +275,8 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 │   ├── printability_plots.py   # Processing map visualizations
 │   ├── solidification.py       # G, R, cooling rate, CET, grain growth direction
 │   ├── solidification_plots.py # Solidification fields, G–R maps, microstructure
+│   ├── heat_accumulation.py    # ScanStrategy + ThermalHistory (preheat from tracks/layers/rescans)
+│   ├── heat_accumulation_plots.py
 │   ├── database/               # Packaged JSON material library
 │   └── defects/                # Modular defect plugin system
 │       ├── base.py             # DefectCriterion ABC + DefectSuite
