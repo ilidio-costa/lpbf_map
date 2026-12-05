@@ -63,7 +63,7 @@ class Material:
         if self.thermal_diffusivity is None:
             self.thermal_diffusivity = self.thermal_conductivity / (self.density * self.specific_heat)
 
-    def calculate_absorptivity(self, wavelength: Union[float, np.ndarray], method: str = 'hagen-rubens') -> None:
+    def calculate_absorptivity(self, wavelength: Union[float, np.ndarray], method: str = 'hagen_rubens') -> None:
         """
         Computes and updates `self.absorptivity` from a theoretical model.
 
@@ -81,7 +81,7 @@ class Material:
             ValueError: If `electrical_resistivity` is None when using 'hagen-rubens'.
             ValueError: If an unsupported method name is given.
         """
-        method = method.lower()
+        method = method.lower().replace('-', '_')
         valid_methods = ['hagen_rubens', 'gusarov_smurov', 'boley_hex', 'boley_gaussian', 'boley_bimodal']
         
         if method not in valid_methods:
