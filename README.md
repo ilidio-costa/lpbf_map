@@ -44,7 +44,7 @@ pool = MeltPool(material=material, parameters=params)
 print(f"Width: {pool.width * 1e6:.1f} µm | Depth: {pool.depth * 1e6:.1f} µm")
 ```
 
-For complete worked examples, see the [examples/](examples/) directory (7 Jupyter notebooks covering materials, melt pool plots, printability maps, and 3D safe zone evolution).
+For complete worked examples, see the [examples/](examples/) directory (8 Jupyter notebooks covering materials, melt pool plots, printability maps, 3D safe zone evolution, and solidification/microstructure).
 
 ---
 
@@ -58,6 +58,7 @@ flowchart TD
     Proc[ProcessParameters] --> Melt
     Melt --> PrintSpace[PrintabilitySpace]
     Defect[DefectSuite] --> PrintSpace
+    Melt --> Sol[Solidification]
 ```
 
 > For the full architecture diagram and object reference, see [`docs/object_reference.md`](docs/object_reference.md).
@@ -103,6 +104,21 @@ pool = MeltPool(material=material, parameters=params)
 length, width, depth = pool.dimensions  # All in meters (SI)
 pool.plot_side_view()                   # Thermal cross-section visualization
 ```
+
+### `Solidification` — Thermal Gradient, Solidification Rate & Microstructure
+Evaluates the Eagar-Tsai field on the trailing edge of the melt pool, where material re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
+
+```python
+sol = pool.solidification                      # lazily built from the MeltPool
+field = sol.transverse_field()                 # G, R, G·R over the track cross-section
+sol.plot_fields()                              # contour maps of G, R, G·R, G/R
+sol.plot_gr_map()                              # G–R solidification map
+sol.plot_microstructure('transverse')          # schematic grain structure (also 'longitudinal')
+
+grid_pool.solidification.plot_map('cooling_rate_mean', 'laser_power', 'scan_speed')
+```
+
+Optional material constants switch on the Hunt/Gäumann columnar-to-equiaxed transition (`cet_coefficient`, `cet_exponent`, `nucleation_density`) and a cell-spacing law $\lambda = a_s (G R)^{-n_s}$ (`spacing_coefficient`, `spacing_exponent`). See [`examples/08_Solidification_Microstructure.ipynb`](examples/08_Solidification_Microstructure.ipynb).
 
 ### `PrintabilitySpace` — The Orchestrator
 Evaluates a full parameter grid through the `DefectSuite` rules engine to classify every coordinate as Safe or Defective.
@@ -174,6 +190,11 @@ Each defect criterion is encapsulated within an isolated Python module in `src/l
   <img src="examples/plots/grid_meltpool_side_view.png" alt="melt_pool_grid" width="450">
 </div>
 
+### Schematic Microstructure
+<div align="center">
+  <img src="examples/plots/ti64_microstructure_transverse.png" alt="microstructure" width="450">
+</div>
+
 ### Melt Pool Dimensions Sweep
 <div align="center">
   <img src="examples/plots/2d_dimensions.png" alt="melt_pool_dimensions" width="450">
@@ -241,6 +262,8 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 │   ├── printability.py         # PrintabilitySpace orchestrator
 │   ├── meltpool_plots.py       # Thermal cross-section visualizations
 │   ├── printability_plots.py   # Processing map visualizations
+│   ├── solidification.py       # G, R, cooling rate, CET, grain growth direction
+│   ├── solidification_plots.py # Solidification fields, G–R maps, microstructure
 │   ├── database/               # Packaged JSON material library
 │   └── defects/                # Modular defect plugin system
 │       ├── base.py             # DefectCriterion ABC + DefectSuite
@@ -262,8 +285,8 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 | Library | Usage |
 | :--- | :--- |
 | **NumPy** ≥ 1.22 | Vectorized grid evaluation, array broadcasting |
-| **SciPy** ≥ 1.8 | Numerical boundary solvers (`brentq`, `minimize_scalar`), integration (`fixed_quad`) |
-| **Matplotlib** ≥ 3.5 | 2D/3D printability maps, thermal contour plots |
+| **SciPy** ≥ 1.8 | Numerical boundary solvers (`brentq`, `minimize_scalar`), integration (`fixed_quad`), grain tracing (`cKDTree`, interpolation) |
+| **Matplotlib** ≥ 3.6 | 2D/3D printability maps, thermal contour plots |
 
 ---
 
@@ -285,6 +308,9 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 - S. Sinha and T. Mukherjee, "Mitigation of gas porosity in additive manufacturing using experimental data analysis and mechanistic modeling," *Materials*, vol. 17, no. 7, p. 1569, 2024.
 - A. M. Rubenchik, W. E. King, and S. S. Wu, "Scaling laws for the additive manufacturing," *JMPT*, vol. 257, pp. 234-243, 2018.
 - D. Schuöcker, *Handbook of the Eurolaser Academy*, Springer International Publishing.
+- J. D. Hunt, "Steady state columnar and equiaxed growth of dendrites and eutectic," *Materials Science and Engineering*, vol. 65, no. 1, pp. 75-83, 1984.
+- M. Gäumann, C. Bezençon, P. Canalis, and W. Kurz, "Single-crystal laser deposition of superalloys: processing–microstructure maps," *Acta Materialia*, vol. 49, no. 6, pp. 1051-1062, 2001.
+- W. Kurz and D. J. Fisher, *Fundamentals of Solidification*, Trans Tech Publications.
 
 ## Citation
 If you use this simulator in your research, please cite it as:

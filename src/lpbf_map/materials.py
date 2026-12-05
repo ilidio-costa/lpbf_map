@@ -23,6 +23,15 @@ class Material:
     absorptivity: Union[float, np.ndarray]           # A [dimensionless]
     thermal_diffusivity: Optional[Union[float, np.ndarray]] = None  # alpha [m^2/s]
     electrical_resistivity: Optional[Union[float, np.ndarray]] = None  # rho_e [Ohm*m]
+    # --- Optional solidification / microstructure constants (see solidification.py) ---
+    cet_coefficient: Optional[Union[float, np.ndarray]] = None      # a  [K^n·s/m], Hunt/Gäumann ΔT^n = a·R
+    cet_exponent: Optional[Union[float, np.ndarray]] = None         # n  [-]
+    nucleation_density: Optional[Union[float, np.ndarray]] = None   # N0 [1/m^3]
+    spacing_coefficient: Optional[Union[float, np.ndarray]] = None  # a_s [m·(K/s)^n_s], λ = a_s·(G·R)^-n_s
+    spacing_exponent: Optional[Union[float, np.ndarray]] = None     # n_s [-]
+
+    _OPTIONAL_KEYS = ('electrical_resistivity', 'cet_coefficient', 'cet_exponent',
+                      'nucleation_density', 'spacing_coefficient', 'spacing_exponent')
 
     def __post_init__(self):
         """
@@ -38,8 +47,9 @@ class Material:
         self.absorptivity = np.asarray(self.absorptivity, dtype=float)
         if self.thermal_diffusivity is not None:
             self.thermal_diffusivity = np.asarray(self.thermal_diffusivity, dtype=float)
-        if self.electrical_resistivity is not None:
-            self.electrical_resistivity = np.asarray(self.electrical_resistivity, dtype=float)
+        for key in self._OPTIONAL_KEYS:
+            if getattr(self, key) is not None:
+                setattr(self, key, np.asarray(getattr(self, key), dtype=float))
 
         # --- Physical validation ---
         if np.any(self.density <= 0):
@@ -128,7 +138,8 @@ class Material:
                 boiling_temperature=data.get("boiling_temperature", data.get("T_b")), 
                 absorptivity=data.get("absorptivity", data.get("A")),
                 thermal_diffusivity=data.get("thermal_diffusivity", data.get("alpha")),
-                electrical_resistivity=data.get("electrical_resistivity", data.get("rho_e"))
+                electrical_resistivity=data.get("electrical_resistivity", data.get("rho_e")),
+                **{k: data.get(k) for k in cls._OPTIONAL_KEYS[1:]}
             )
         except FileNotFoundError:
             raise FileNotFoundError(f"Material {filename} not found in native database.")
@@ -149,7 +160,8 @@ class Material:
             boiling_temperature=data.get("boiling_temperature", data.get("T_b")),
             absorptivity=data.get("absorptivity", data.get("A")),
             thermal_diffusivity=data.get("thermal_diffusivity", data.get("alpha")),
-            electrical_resistivity=data.get("electrical_resistivity", data.get("rho_e"))
+            electrical_resistivity=data.get("electrical_resistivity", data.get("rho_e")),
+            **{k: data.get(k) for k in cls._OPTIONAL_KEYS[1:]}
         )
 
     def plot_absorptivity_models(self, wavelengths: np.ndarray = None, save_path: str = None):

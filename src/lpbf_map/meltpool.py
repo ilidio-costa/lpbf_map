@@ -1,7 +1,7 @@
 import numpy as np
 from scipy.integrate import fixed_quad
 from scipy.optimize import minimize_scalar, brentq
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Tuple, Optional
 
 from .materials import Material
@@ -315,6 +315,7 @@ class MeltPool:
     
     # Internal cache for lazy properties
     _cached_dimensions: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
+    _solidification: Optional[object] = field(default=None, repr=False)
     
     def __post_init__(self):
         """
@@ -437,6 +438,17 @@ class MeltPool:
 
         self._cached_dimensions = (length_array, width_array, depth_array)
         return self._cached_dimensions
+
+    @property
+    def solidification(self):
+        """
+        Lazily-built Solidification object: temperature gradient G, solidification rate R,
+        cooling rate, CET morphology and schematic microstructure plots.
+        """
+        if self._solidification is None:
+            from .solidification import Solidification
+            self._solidification = Solidification(self)
+        return self._solidification
 
     @property
     def length(self) -> np.ndarray:

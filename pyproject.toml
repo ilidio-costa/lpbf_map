@@ -22,7 +22,7 @@ keywords = ["L-PBF", "additive manufacturing", "melt pool", "printability", "pro
 dependencies = [
     "numpy>=1.22.0",
     "scipy>=1.8.0",
-    "matplotlib>=3.5.0"
+    "matplotlib>=3.6.0"
 ]
 
 [project.urls]
