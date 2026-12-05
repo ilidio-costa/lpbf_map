@@ -15,4 +15,5 @@ from .meltpool import MeltPool
 from .printability import PrintabilitySpace
 from .solidification import Solidification
 from .heat_accumulation import ScanStrategy, ThermalHistory
+from .design import DesignSpace, CandidateSet, DesignTable
 from .units import PARAMETER_UNITS, format_parameter_label, get_parameter_formatting
