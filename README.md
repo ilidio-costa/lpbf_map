@@ -44,7 +44,7 @@ pool = MeltPool(material=material, parameters=params)
 print(f"Width: {pool.width * 1e6:.1f} µm | Depth: {pool.depth * 1e6:.1f} µm")
 ```
 
-For complete worked examples, see the [examples/](examples/) directory (9 Jupyter notebooks covering materials, melt pool plots, printability maps, 3D safe zone evolution, solidification/microstructure and heat accumulation).
+For complete worked examples, see the [examples/](examples/) directory (13 Jupyter notebooks covering materials, melt pool plots, printability maps, 3D safe zone evolution, solidification/microstructure, heat accumulation, hot cracking, design of experiments and Bayesian calibration).
 
 ---
 
@@ -131,6 +131,25 @@ pool = MeltPool(material, history.apply())
 history.plot_map('hatch_spacing', 'interlayer_time')   # strategy fields can be sweep axes too
 ```
 
+### `DesignSpace` — Design of Experiments
+Samples any number of process variables (including `ScanStrategy` fields such as `interlayer_time`), evaluates every candidate with the physics and the `DefectSuite`, and picks runs inside the predicted safe window (maximin or D-optimal, unit or dimensionless coordinates).
+
+```python
+space = DesignSpace(material, suite, variables={'laser_power': (80, 250), 'scan_speed': (0.4, 2.0),
+                                                'hatch_spacing': (50e-6, 140e-6)},
+                    fixed={'beam_radius': 40e-6, 'layer_thickness': 30e-6})
+plan = space.select(16, space.candidates(1024), method='maximin', margin=0.05)
+plan.to_csv('doe.csv')
+```
+
+### `MeltPoolCalibrator` — Bayesian Calibration
+Fits absorptivity, an effective beam-radius scale and optionally a depth scale to measured single tracks (MAP + Laplace posterior), learns the remaining error with a Gaussian process and proposes the next runs.
+
+```python
+result = MeltPoolCalibrator(material, MeasurementSet.from_csv('tracks.csv'), fixed={'beam_radius': 40e-6}).fit()
+print(result.summary())
+```
+
 ### `PrintabilitySpace` — The Orchestrator
 Evaluates a full parameter grid through the `DefectSuite` rules engine to classify every coordinate as Safe or Defective.
 
@@ -169,6 +188,7 @@ Each defect criterion is encapsulated within an isolated Python module in `src/l
 | **Keyholing** | Geometric Ratio | `keyhole_geometric.py` | $width/depth < threshold$ |
 | **Keyholing** | King Normalized Enthalpy | `keyhole_king.py` | $\frac{A \cdot P}{\pi \rho C_p T_m \sqrt{\alpha v a^3}} > \frac{\pi T_b}{T_m}$ |
 | **Keyholing** | Gan Universal | `keyhole_gan.py` | $\frac{A \cdot P}{(T_m - T_{amb}) \pi \rho C_p \sqrt{\alpha v a^3}} > 6.0$ |
+| **Hot cracking** | Freezing range, terminal range, Kou index, Clyne–Davies CSC, RDG (experimental) | `hot_cracking.py` | value $>$ user-set threshold (see `docs/defect_suite.md`) |
 
 > For details on the priority routing and how to write custom defect plugins, see [`docs/defect_suite.md`](docs/defect_suite.md).
 
@@ -277,6 +297,9 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 │   ├── solidification_plots.py # Solidification fields, G–R maps, microstructure
 │   ├── heat_accumulation.py    # ScanStrategy + ThermalHistory (preheat from tracks/layers/rescans)
 │   ├── heat_accumulation_plots.py
+│   ├── solidification_path.py  # Scheil paths + hot-cracking indices
+│   ├── design.py               # DesignSpace / DOE
+│   ├── calibration.py          # Bayesian calibration, GP, next experiments
 │   ├── database/               # Packaged JSON material library
 │   └── defects/                # Modular defect plugin system
 │       ├── base.py             # DefectCriterion ABC + DefectSuite
