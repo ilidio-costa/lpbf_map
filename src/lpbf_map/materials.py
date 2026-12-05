@@ -29,9 +29,26 @@ class Material:
     nucleation_density: Optional[Union[float, np.ndarray]] = None   # N0 [1/m^3]
     spacing_coefficient: Optional[Union[float, np.ndarray]] = None  # a_s [m·(K/s)^n_s], λ = a_s·(G·R)^-n_s
     spacing_exponent: Optional[Union[float, np.ndarray]] = None     # n_s [-]
+    # --- Optional hot-cracking data (see solidification_path.py and defects/hot_cracking.py) ---
+    liquidus_temperature: Optional[Union[float, np.ndarray]] = None          # T_L [K]
+    solidus_temperature: Optional[Union[float, np.ndarray]] = None           # T_S [K]
+    solvent_melting_temperature: Optional[Union[float, np.ndarray]] = None   # T_f [K], analytic Scheil
+    partition_coefficient: Optional[Union[float, np.ndarray]] = None         # k [-], analytic Scheil
+    eutectic_temperature: Optional[Union[float, np.ndarray]] = None          # T_E [K], analytic Scheil
+    scheil_temperature: Optional[np.ndarray] = None                          # T(f_s) table [K] (1D, one alloy)
+    scheil_solid_fraction: Optional[np.ndarray] = None                       # f_s table [-]
+    liquid_viscosity: Optional[Union[float, np.ndarray]] = None              # mu [Pa·s], RDG
+    solidification_shrinkage: Optional[Union[float, np.ndarray]] = None      # beta = rho_s/rho_l - 1 [-], RDG
+    thermal_expansion: Optional[Union[float, np.ndarray]] = None             # alpha_th [1/K], RDG
+    cavitation_pressure: Optional[Union[float, np.ndarray]] = None           # cavitation depression dp_c [Pa], RDG
+    dendrite_arm_spacing: Optional[Union[float, np.ndarray]] = None          # lambda_2 [m], RDG (else spacing law)
 
     _OPTIONAL_KEYS = ('electrical_resistivity', 'cet_coefficient', 'cet_exponent',
-                      'nucleation_density', 'spacing_coefficient', 'spacing_exponent')
+                      'nucleation_density', 'spacing_coefficient', 'spacing_exponent',
+                      'liquidus_temperature', 'solidus_temperature', 'solvent_melting_temperature',
+                      'partition_coefficient', 'eutectic_temperature', 'scheil_temperature',
+                      'scheil_solid_fraction', 'liquid_viscosity', 'solidification_shrinkage',
+                      'thermal_expansion', 'cavitation_pressure', 'dendrite_arm_spacing')
 
     def __post_init__(self):
         """

@@ -251,6 +251,38 @@ class PrintabilitySpace:
             save_path=save_path
         )
 
+    def value_map(self, criterion) -> np.ndarray:
+        """
+        Continuous value of a criterion that defines `value(melt_pool, idx)` (e.g. hot-cracking
+        indices) over the full grid; NaN where its data is missing.
+        """
+        if not hasattr(criterion, 'value'):
+            raise TypeError(f"{type(criterion).__name__} has no continuous value(); use evaluate() instead.")
+        shape = self.melt_pool.shape
+        if len(shape) == 0:
+            return np.array(criterion.value(self.melt_pool, ()))
+        out = np.full(shape, np.nan)
+        for idx in np.ndindex(shape):
+            out[idx] = criterion.value(self.melt_pool, idx)
+        return out
+
+    def plot_value_map(self, criterion, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None,
+                       unit: str = '', save_path: Optional[str] = None):
+        """ Contours a criterion's continuous value over a 2D slice, with its threshold as a line. """
+        from .printability_plots import plot_value_map
+        from .units import get_parameter_formatting
+        values = self.value_map(criterion)
+        x_grid, y_grid, _ = self.slice_2d(x_axis, y_axis, fixed_indices)
+        sl = [slice(None)] * len(self.melt_pool.shape)
+        for dim, b in (fixed_indices or {}).items():
+            sl[dim] = b
+        xn, xu, xs = get_parameter_formatting(x_axis)
+        yn, yu, ys = get_parameter_formatting(y_axis)
+        return plot_value_map(x_grid * xs, y_grid * ys, values[tuple(sl)], getattr(criterion, 'threshold', None),
+                              title=f"{self.melt_pool.material.name} {type(criterion).__name__.replace('Criterion', '')}",
+                              x_label=f'{xn} ({xu})' if xu else xn, y_label=f'{yn} ({yu})' if yu else yn,
+                              unit=unit, save_path=save_path)
+
     def plot_criterion_sweep(self, criterion_class: type, thresholds: list[float], x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
         """
         Plots a parameter sweep for a single criterion across multiple threshold values, creating a stepped visualization of the boundary.

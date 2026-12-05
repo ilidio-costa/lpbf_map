@@ -7,6 +7,8 @@ from .keyhole_king import KeyholeKingCriterion
 from .keyhole_gan import KeyholeGanCriterion
 from .keyhole_geometric import KeyholeGeometricCriterion
 from .lof_depth_ratio import LackOfFusionDepthRatioCriterion
+from .hot_cracking import (HotCrackingCriterion, FreezingRangeCriterion, TerminalFreezingRangeCriterion,
+                           KouIndexCriterion, ClyneDaviesCriterion, RDGCriterion)
 
 __all__ = [
     "DefectCriterion",
@@ -18,5 +20,11 @@ __all__ = [
     "KeyholeKingCriterion",
     "KeyholeGanCriterion",
     "KeyholeGeometricCriterion",
-    "LackOfFusionDepthRatioCriterion"
+    "LackOfFusionDepthRatioCriterion",
+    "HotCrackingCriterion",
+    "FreezingRangeCriterion",
+    "TerminalFreezingRangeCriterion",
+    "KouIndexCriterion",
+    "ClyneDaviesCriterion",
+    "RDGCriterion",
 ]

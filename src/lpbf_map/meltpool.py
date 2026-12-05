@@ -326,7 +326,12 @@ class MeltPool:
     @property
     def shape(self) -> tuple:
         shapes = [self.parameters.shape]
-        for prop in ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature', 'boiling_temperature', 'absorptivity', 'thermal_diffusivity']:
+        props = ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature', 'boiling_temperature',
+                 'absorptivity', 'thermal_diffusivity']
+        # Optional scalar-per-alloy keys can also be swept (tabulated Scheil arrays are not grid axes).
+        props += [k for k in getattr(self.material, '_OPTIONAL_KEYS', ())
+                  if k not in ('scheil_temperature', 'scheil_solid_fraction')]
+        for prop in props:
             val = getattr(self.material, prop, None)
             if val is not None:
                 shapes.append(np.asarray(val).shape)

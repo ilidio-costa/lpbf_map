@@ -75,3 +75,18 @@ suite.add(priority_id=3, criterion=ExcessiveEnergyCriterion(max_energy_density=5
 ```
 
 This priority system ensures overlapping defects are resolved deterministically (the lower ID "masks" the higher ID in the final 2D printability map). To visualize the pure, unmasked region of each defect, use `space.plot_individual_defects()`.
+
+
+## 4. Hot-cracking criteria
+
+`lpbf_map.defects.hot_cracking` adds solidification-cracking plugins. Each has a continuous `value(melt_pool, idx)` (use `PrintabilitySpace.value_map()` / `plot_value_map()`) and flags a crack when `value > threshold`. Missing data → not flagged, with one warning.
+
+| Criterion | Value | Data needed |
+| :--- | :--- | :--- |
+| `FreezingRangeCriterion` | $T_L - T_S$ | `liquidus_temperature` + `solidus_temperature`, or a path |
+| `TerminalFreezingRangeCriterion` | $T(f_s{=}0.90) - T(f_s{=}0.99)$ | path |
+| `KouIndexCriterion` | $\max |dT/d\sqrt{f_s}|$, $\sqrt{f_s} \le 0.99$ (Kou 2015) | path |
+| `ClyneDaviesCriterion` | $t_V/t_R$ at constant cooling rate (Clyne & Davies 1981) | path |
+| `RDGCriterion` (experimental) | $(\Delta p_\varepsilon + \Delta p_{sh})/\Delta p_c$ (Rappaz, Drezet & Gremaud 1999) | path, `liquid_viscosity`, `solidification_shrinkage`, `thermal_expansion`, `cavitation_pressure`, `dendrite_arm_spacing` (or spacing law) |
+
+A path is either a CALPHAD Scheil table (`scheil_temperature`, `scheil_solid_fraction`) or the analytic Scheil inputs (`solvent_melting_temperature`, `liquidus_temperature`, `partition_coefficient`, optional `eutectic_temperature`). Kou, CSC and freezing ranges are ranking indices: their thresholds are required arguments and should be calibrated against your own crack observations.

@@ -270,3 +270,24 @@ def plot_criterion_sweep_map(x_grid: np.ndarray, y_grid: np.ndarray,
         plt.savefig(save_path, dpi=300, bbox_inches='tight')
         
     return fig, ax
+
+
+def plot_value_map(x_grid, y_grid, values, threshold=None, title='', x_label='', y_label='', unit='',
+                   save_path: Optional[str] = None):
+    """ Filled contours of a continuous criterion value, with the threshold drawn as a dashed line. """
+    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+    finite = np.isfinite(values)
+    if not finite.any():
+        raise ValueError("No finite values to plot (missing material data?).")
+    cf = ax.contourf(x_grid, y_grid, np.where(finite, values, np.nan), levels=25, cmap='inferno')
+    fig.colorbar(cf, ax=ax).set_label(unit)
+    if threshold is not None and np.nanmin(values) < threshold < np.nanmax(values):
+        cs = ax.contour(x_grid, y_grid, values, levels=[threshold], colors='w', linewidths=1.5, linestyles='--')
+        ax.clabel(cs, fmt=lambda v: f'threshold {v:g}', fontsize=8)
+    ax.set_xlabel(x_label, fontsize=12)
+    ax.set_ylabel(y_label, fontsize=12)
+    ax.set_title(title, fontsize=14)
+    plt.tight_layout()
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    return fig, ax
