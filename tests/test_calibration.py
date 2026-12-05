@@ -66,3 +66,16 @@ def test_next_experiments_targets_depth():
     assert np.all(np.abs(plan.columns['predicted_depth'] / 50e-6 - 1) < 0.25)
     explore, _ = next_experiments(space, res, gp, n=2, candidates=plan.candidates)
     assert len(explore) == 2
+
+
+def test_next_experiments_reevaluates_and_never_repeats():
+    data = synthetic(n=6)
+    res = MeltPoolCalibrator(MAT, data, fixed={'beam_radius': 40e-6}, parameters=('absorptivity',),
+                             relative_noise=0.03).fit()
+    suite = DefectSuite(); suite.add(1, LackOfFusionCriterion())
+    space = DesignSpace(MAT, suite, variables={'laser_power': (100, 300), 'scan_speed': (0.5, 1.8)},
+                        fixed={'beam_radius': 40e-6, 'hatch_spacing': 80e-6, 'layer_thickness': 30e-6})
+    old = space.candidates(32)                                    # evaluated with nominal A = 0.60
+    plan, _ = next_experiments(space, res, None, n=3, candidates=old, exclusion=0.0, target_depth=50e-6)
+    assert len(set(plan.selected.tolist())) == 3
+    assert not np.allclose(plan.candidates.values['depth'], old.values['depth'])   # recomputed with new A

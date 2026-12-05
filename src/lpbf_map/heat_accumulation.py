@@ -133,7 +133,8 @@ class ThermalHistory:
             pos = s.evaluation_position * q['L'] / q['v']
             tau = np.where(k % 2 == 0, k * period, (k - 1) * period + 2 * pos + q['tj'])
         tau = np.maximum(tau, 1e-9)
-        rise = (q['A'] * q['P'] / q['v']) / (2 * np.pi * q['k'] * tau) \
+        # each earlier vector was scanned (1 + rescan_count) times
+        rise = (1 + s.rescan_count) * (q['A'] * q['P'] / q['v']) / (2 * np.pi * q['k'] * tau) \
             * np.exp(-(k * q['h']) ** 2 / (4 * q['alpha'] * tau))
         return rise.sum(axis=0)
 

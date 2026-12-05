@@ -28,6 +28,7 @@ class SolidificationPath:
     """ Monotonic solidification path: temperature [K] decreasing as solid fraction [-] increases. """
     temperature: np.ndarray
     solid_fraction: np.ndarray
+    terminated: bool = True     # False when the path stops before solidification ends (no eutectic / solidus)
 
     def __post_init__(self):
         T = np.asarray(self.temperature, dtype=float).ravel()
@@ -46,8 +47,14 @@ class SolidificationPath:
     @classmethod
     def analytic_scheil(cls, solvent_melting_temperature: float, liquidus_temperature: float,
                         partition_coefficient: float, eutectic_temperature: Optional[float] = None,
-                        n_points: int = _N_POINTS) -> "SolidificationPath":
-        """ Scheil path of a dilute binary (linear liquidus, constant k, no solid diffusion). """
+                        n_points: int = _N_POINTS, solidus_temperature: Optional[float] = None
+                        ) -> "SolidificationPath":
+        """
+        Scheil path of a dilute binary (linear liquidus, constant k, no solid diffusion).
+        The path ends at the eutectic temperature, else at `solidus_temperature` if given (the remaining
+        liquid then freezes there). With neither, Scheil never finishes (T → -∞ as f_s → 1): the path is
+        kept to f_s = 0.9999 for the slope-based indices, but solidus and freezing range are NaN.
+        """
         Tf, TL, k = float(solvent_melting_temperature), float(liquidus_temperature), float(partition_coefficient)
         if not 0 < k < 1:
             raise ValueError("Analytic Scheil needs 0 < partition_coefficient < 1.")
@@ -56,8 +63,11 @@ class SolidificationPath:
         s = np.linspace(0.0, np.sqrt(0.9999), n_points)      # uniform in sqrt(f_s)
         fs = s ** 2
         T = Tf - (Tf - TL) * (1.0 - fs) ** (k - 1.0)
-        if eutectic_temperature is not None:
-            TE = float(eutectic_temperature)
+        floor = eutectic_temperature if eutectic_temperature is not None else solidus_temperature
+        if floor is None:
+            return cls(T, fs, terminated=False)
+        if floor is not None:
+            TE = float(floor)
             if TE < TL:
                 hit = T <= TE
                 if hit.any():
@@ -88,7 +98,8 @@ class SolidificationPath:
         Tf, TL, k = pick('solvent_melting_temperature'), pick('liquidus_temperature'), pick('partition_coefficient')
         if None in (Tf, TL, k):
             return None
-        return cls.analytic_scheil(Tf, TL, k, pick('eutectic_temperature'))
+        return cls.analytic_scheil(Tf, TL, k, pick('eutectic_temperature'),
+                                   solidus_temperature=pick('solidus_temperature'))
 
     # ----------------------------------------------------------------- queries
     @property
@@ -97,7 +108,7 @@ class SolidificationPath:
 
     @property
     def solidus(self) -> float:
-        return float(self.temperature[-1])
+        return float(self.temperature[-1]) if self.terminated else np.nan
 
     @property
     def freezing_range(self) -> float:
@@ -168,8 +179,9 @@ class SolidificationPath:
         # integrate from T_s (coalescence) upward: reverse to increasing T
         fs, T = fs[::-1], T[::-1]
         F = np.r_[0.0, np.cumsum(0.5 * (fs[1:] + fs[:-1]) * np.diff(T))]
-        a = np.trapezoid(fs ** 2 * F / (1 - fs) ** 3, T)
-        h = np.trapezoid(fs ** 2 / (1 - fs) ** 2, T)
+        trap = getattr(np, 'trapezoid', None) or np.trapz        # NumPy < 2.0 compatibility
+        a = trap(fs ** 2 * F / (1 - fs) ** 3, T)
+        h = trap(fs ** 2 / (1 - fs) ** 2, T)
         dp_sh = 180 * beta * mu * vT / (lam ** 2 * G) * h
         per_strain = 180 * (1 + beta) * mu / (lam ** 2 * G ** 2) * a
         return dp_sh, per_strain

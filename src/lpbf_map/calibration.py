@@ -284,6 +284,8 @@ def next_experiments(design_space, result: CalibrationResult, gp: Optional[Gauss
       target_depth given → maximise P(|depth − target| < tolerance·target)  (exploit)
       otherwise          → maximise predictive uncertainty of depth          (explore)
     Batch: greedy picks, each excluding candidates within `exclusion` (unit coordinates) of earlier picks.
+    Supplied `candidates` are re-evaluated with the calibrated material. Limitation: a calibrated
+    `depth_scale` enters the acquisition but not the DefectSuite safety classification.
     Returns (DesignTable, acquisition values of all candidates).
     """
     from .design import DesignTable
@@ -293,8 +295,13 @@ def next_experiments(design_space, result: CalibrationResult, gp: Optional[Gauss
         space = replace(space, variables={k: ((v[0] * scale, v[1] * scale) if k == 'beam_radius' else v)
                                           for k, v in space.variables.items()},
                         fixed={k: (v * scale if k == 'beam_radius' else v) for k, v in space.fixed.items()})
-    cands = candidates if candidates is not None else space.candidates(n_candidates, seed=seed)
-    if scale != 1.0 and 'beam_radius' in cands.values and candidates is None:
+    if candidates is None:
+        cands = space.candidates(n_candidates, seed=seed)
+    else:   # re-evaluate supplied points with the calibrated material / effective spot
+        pts = {k: np.asarray(candidates.values[k], float) * (scale if k == 'beam_radius' else 1.0)
+               for k in space.names}
+        cands = space.evaluate(pts)
+    if scale != 1.0 and 'beam_radius' in cands.values:
         cands.values['beam_radius'] = cands.values['beam_radius'] / scale
     log_pred = np.log(np.maximum(cands.values['depth'] * result.map_estimate.get('depth_scale', 1.0), 1e-12))
     if gp is not None:
@@ -316,6 +323,7 @@ def next_experiments(design_space, result: CalibrationResult, gp: Optional[Gauss
         if not np.isfinite(a[i]):
             break
         chosen.append(i)
+        a[i] = -np.inf
         a[np.linalg.norm(cands.unit - cands.unit[i], axis=1) < exclusion] = -np.inf
     chosen = np.array(chosen, dtype=int)
     cols = {'run': np.arange(1, len(chosen) + 1)}

@@ -49,6 +49,14 @@ def _material_key(melt_pool, idx) -> tuple:
     return tuple(vals)
 
 
+def _table_key(material):
+    """ Content hash of a tabulated Scheil path (None when absent), so the cache never goes stale. """
+    T, fs = material.scheil_temperature, material.scheil_solid_fraction
+    if T is None or fs is None:
+        return None
+    return hash((np.asarray(T, float).tobytes(), np.asarray(fs, float).tobytes()))
+
+
 class HotCrackingCriterion(DefectCriterion):
     """ Base class: continuous susceptibility value plus threshold check. """
     requires_process = False
@@ -63,7 +71,7 @@ class HotCrackingCriterion(DefectCriterion):
         """ Susceptibility value at a grid point; NaN when data is missing. """
 
     def value(self, melt_pool, idx: Tuple[int, ...] = ()) -> float:
-        key = None if self.requires_process else (id(melt_pool.material), _material_key(melt_pool, idx))
+        key = None if self.requires_process else (_table_key(melt_pool.material), _material_key(melt_pool, idx))
         if key is not None and key in self._cache:
             return self._cache[key]
         val = float(self._compute(melt_pool, idx))

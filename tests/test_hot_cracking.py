@@ -85,3 +85,22 @@ def test_rdg_runs_and_responds_to_process():
     p = alcu(1.0)
     eps = p.rdg_max_strain_rate(6000, 1.7e-4, 1e-3, 0.06, 50e-6, 2e3, 0.9)
     assert np.isclose(sum(p.rdg_pressure_drop(6000, 1.7e-4, 1e-3, 0.06, 50e-6, eps, 0.9)), 2e3)
+
+
+def test_path_without_eutectic_or_solidus_has_no_freezing_range():
+    p = SolidificationPath.analytic_scheil(933.0, 925.0, 0.13)
+    assert np.isnan(p.freezing_range) and np.isfinite(p.kou_index())
+    q = SolidificationPath.analytic_scheil(933.0, 925.0, 0.13, solidus_temperature=880.0)
+    assert np.isclose(q.freezing_range, 45.0)
+
+
+def test_cache_tracks_table_content():
+    p = alcu(1.0)
+    mat = Material.from_library("Al6061")
+    mat.scheil_temperature, mat.scheil_solid_fraction = p.temperature, p.solid_fraction
+    pool = MeltPool(mat, ProcessParameters(300, 1.0, 50e-6))
+    kou = KouIndexCriterion(threshold=1.0)
+    v1 = kou.value(pool, ())
+    q = alcu(4.0)
+    mat.scheil_temperature, mat.scheil_solid_fraction = q.temperature, q.solid_fraction
+    assert kou.value(pool, ()) != v1
