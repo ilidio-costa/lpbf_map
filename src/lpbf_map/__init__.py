@@ -16,4 +16,5 @@ from .printability import PrintabilitySpace
 from .solidification import Solidification
 from .heat_accumulation import ScanStrategy, ThermalHistory
 from .design import DesignSpace, CandidateSet, DesignTable
+from .calibration import MeasurementSet, MeltPoolCalibrator, CalibrationResult, GaussianProcess, next_experiments
 from .units import PARAMETER_UNITS, format_parameter_label, get_parameter_formatting
