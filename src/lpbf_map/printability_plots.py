@@ -6,6 +6,15 @@ from scipy.ndimage import gaussian_filter
 import numpy as np
 from typing import Dict, Optional, Tuple, List
 
+# Shared defect palette (priority id → colour): 0=Safe, 1=Balling, 2=LoF, 3=Keyhole, 4=Hot cracking
+DEFECT_COLORS = {
+    0: '#140b34',
+    1: '#f6d746',
+    2: '#e55c30',
+    3: '#84206b',
+    4: '#3a7bd5',
+}
+
 def plot_2d_printability_map(x_grid: np.ndarray, y_grid: np.ndarray,
                              defect_map: np.ndarray, defect_labels: Dict[int, str],
                              x_label: str = "Scanning Velocity (m/s)",
@@ -27,13 +36,7 @@ def plot_2d_printability_map(x_grid: np.ndarray, y_grid: np.ndarray,
     """
     fig, ax = plt.subplots(figsize=(10, 8))
 
-    # 0=Safe, 1=Balling, 2=LoF, 3=Keyhole
-    colors_dict = {
-        0: '#140b34', # Safe Zone
-        1: '#f6d746', # Balling
-        2: '#e55c30', # Lack of Fusion
-        3: '#84206b'  # Keyhole
-    }
+    colors_dict = DEFECT_COLORS
 
     unique_ids = sorted(list(defect_labels.keys()))
 

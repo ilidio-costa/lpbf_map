@@ -62,3 +62,42 @@ def plot_preheat_map(history, x_axis, y_axis, fixed_indices=None, save_path: Opt
     if save_path:
         plt.savefig(save_path, dpi=300, bbox_inches='tight')
     return fig, ax
+
+
+def plot_printability_comparison(spaces, titles, x_axis, y_axis, fixed_indices=None,
+                                 save_path: Optional[str] = None):
+    """
+    Side-by-side printability maps (e.g. without / with heat accumulation) on shared axes,
+    using the same defect colours as PrintabilitySpace.plot_2d. Returns (fig, axes, area_fractions)
+    where area_fractions[i][label] is the share of the slice each class occupies.
+    """
+    import matplotlib.patches as mpatches
+    from scipy.ndimage import gaussian_filter
+    from .printability_plots import DEFECT_COLORS
+
+    n = len(spaces)
+    fig, axes = plt.subplots(1, n, figsize=(5.2 * n + 1.8, 5.2), sharey=True)
+    axes = np.atleast_1d(axes)
+    xn, xu, xs = get_parameter_formatting(x_axis)
+    yn, yu, ys = get_parameter_formatting(y_axis)
+    fractions = []
+    labels = spaces[0].defect_labels
+    for ax, space, title in zip(axes, spaces, titles):
+        X, Y, D = space.slice_2d(x_axis, y_axis, fixed_indices)
+        frac = {}
+        for uid in sorted(space.defect_labels):
+            mask = (D == uid).astype(float)
+            frac[space.defect_labels[uid]] = float(mask.mean())
+            ax.contourf(X * xs, Y * ys, gaussian_filter(mask, sigma=1.0), levels=[0.5, 2.0],
+                        colors=[DEFECT_COLORS.get(uid, '#333333')], alpha=0.9)
+        fractions.append(frac)
+        ax.set_title(f"{title}\nsafe: {100 * frac.get('Safe', 0):.0f}% of map", fontsize=12)
+        ax.set_xlabel(f'{xn} ({xu})' if xu else xn, fontsize=12)
+        ax.set_box_aspect(1)
+    axes[0].set_ylabel(f'{yn} ({yu})' if yu else yn, fontsize=12)
+    patches = [mpatches.Patch(color=DEFECT_COLORS.get(uid, '#333333'), label=labels[uid]) for uid in sorted(labels)]
+    axes[-1].legend(handles=patches, loc='center left', bbox_to_anchor=(1.04, 0.5), frameon=False)
+    plt.tight_layout()
+    if save_path:
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+    return fig, axes, fractions

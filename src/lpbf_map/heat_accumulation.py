@@ -211,6 +211,25 @@ class ThermalHistory:
             out.append(hist.effective_ambient_temperature)
         return np.asarray(out)
 
+    def compare_printability(self, defect_suite, x_axis: str, y_axis: str,
+                             fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
+        """
+        Evaluates the same DefectSuite without and with heat accumulation and plots both maps.
+        Returns (fig, axes, area_fractions, (space_without, space_with)).
+        """
+        from .meltpool import MeltPool
+        from .printability import PrintabilitySpace
+        from .heat_accumulation_plots import plot_printability_comparison
+        spaces = []
+        for params in (self.parameters, self.apply()):
+            space = PrintabilitySpace(MeltPool(self.material, params), defect_suite)
+            space.evaluate()
+            spaces.append(space)
+        fig, axes, fractions = plot_printability_comparison(
+            spaces, ['Without heat accumulation', 'With heat accumulation'],
+            x_axis, y_axis, fixed_indices, save_path=save_path)
+        return fig, axes, fractions, tuple(spaces)
+
     # -------------------------------------------------------------------- plots
     def plot_preheat_curve(self, n_layers: int = 200, save_path: Optional[str] = None):
         """ Effective preheat against layer number (scalar parameter sets only). """
