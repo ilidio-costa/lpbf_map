@@ -34,7 +34,7 @@ from typing import Optional, Tuple, Dict
 
 import numpy as np
 
-from .meltpool import MeltPool, _calculate_eagar_tsai_meltpool_dimensions
+from .meltpool import _calculate_eagar_tsai_meltpool_dimensions
 
 # Hunt (1984) morphology limits on the equiaxed volume fraction
 FULLY_COLUMNAR_FRACTION = 0.0066
@@ -247,202 +247,123 @@ class SolidificationField:
 
 ## ============================== Main object ========================== ##
 
-@dataclass
-class Solidification:
+## ===================== Functions used by MeltPool ===================== ##
+# MeltPool exposes these as properties (temperature_gradient, solidification_rate, cooling_rate, ...)
+# and methods (solidification_front, plot_microstructure, ...); they are not meant to be called directly.
+
+SUMMARY_KEYS = ('G_mean', 'G_max', 'R_mean', 'cooling_rate_mean', 'cooling_rate_max',
+                'morphology_factor_mean', 'equiaxed_fraction_mean', 'spacing_mean')
+
+
+def _point_inputs(pool, idx: Optional[tuple]):
+    mat = {prop: pool.get_property(prop, idx) for prop in
+           ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature',
+            'boiling_temperature', 'absorptivity', 'thermal_diffusivity']}
+    return (mat, pool.get_property('laser_power', idx), pool.get_property('scan_speed', idx),
+            pool.get_property('beam_radius', idx), pool.get_property('ambient_temperature', idx))
+
+
+def micro_constants(pool, idx: Optional[tuple]) -> dict:
+    """ Optional CET / spacing constants of the Material at a grid point (None when absent). """
+    return {name: pool.get_property(name, idx) for name in
+            ['cet_coefficient', 'cet_exponent', 'nucleation_density', 'spacing_coefficient', 'spacing_exponent']}
+
+
+def _require_index(pool, idx):
+    if pool.is_vectorized and idx is None:
+        raise ValueError("MeltPool is vectorised: pass idx=(i, j, ...) to select a grid point.")
+    return idx if pool.is_vectorized else None
+
+
+def _derive(scan_speed, dTx, dTy, dTz, consts):
+    G = np.sqrt(dTx ** 2 + dTy ** 2 + dTz ** 2)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        R = scan_speed * dTx / G
+        direction = np.stack([dTx, dTy, dTz], axis=-1) / G[..., None]
+    R = np.clip(R, 0.0, scan_speed)
+    cooling = G * R
+    phi = None
+    if None not in (consts['cet_coefficient'], consts['cet_exponent'], consts['nucleation_density']):
+        phi = equiaxed_fraction(G, R, consts['cet_coefficient'], consts['cet_exponent'],
+                                consts['nucleation_density'])
+    spacing = None
+    if None not in (consts['spacing_coefficient'], consts['spacing_exponent']):
+        spacing = characteristic_spacing(cooling, consts['spacing_coefficient'], consts['spacing_exponent'])
+    return G, R, cooling, direction, phi, spacing
+
+
+def transverse_field(pool, idx: Optional[tuple] = None, resolution: int = 60) -> SolidificationField:
+    """ Solidification conditions over the transverse (y–z) section; each point where the trailing isotherm passes it. """
+    idx = _require_index(pool, idx)
+    mat, P, v, r, T0 = _point_inputs(pool, idx)
+    consts = micro_constants(pool, idx)
+    length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
+        P, v, r, mat, ambient_temperature=T0, resolution=250)
+    if width <= 0 or depth <= 0:
+        raise ValueError("No melt pool forms at these conditions (Eagar-Tsai peak < melting temperature).")
+
+    y_axis = np.linspace(0.0, 0.5 * width * 1.04, resolution // 2 + 1)
+    z_axis = np.linspace(-depth * 1.04, 0.0, resolution)
+    Y, Z = np.meshgrid(y_axis, z_axis)
+    x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
+    melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(Y, Z, x_grid, P, v, r, mat, T0)
+
+    def mirror(a, sign=1.0):   # mirror about y = 0 (dT/dy is odd in y)
+        left = a[:, :0:-1] if sign == 1.0 else sign * a[:, :0:-1]
+        return np.concatenate([left, a], axis=1)
+    Y, Z = mirror(Y, -1.0), mirror(Z)
+    melted, x_front, T_peak = mirror(melted), mirror(x_front), mirror(T_peak)
+    dTx, dTy, dTz = mirror(dTx), mirror(dTy, -1.0), mirror(dTz)
+
+    G, R, cooling, direction, phi, spacing = _derive(v, dTx, dTy, dTz, consts)
+    return SolidificationField('transverse', Y, Z, melted, x_front, G, R, cooling, direction, phi, spacing,
+                               peak_temperature=T_peak, melting_temperature=mat['melting_temperature'],
+                               meltpool_width=width, meltpool_depth=depth)
+
+
+def centreline_field(pool, idx: Optional[tuple] = None, n_points: int = 40) -> SolidificationField:
+    """ Solidification conditions along depth on the track centreline (y = 0, longitudinal plane). """
+    if idx is None:
+        idx = _require_index(pool, idx)
+    mat, P, v, r, T0 = _point_inputs(pool, idx)
+    consts = micro_constants(pool, idx)
+    length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
+        P, v, r, mat, ambient_temperature=T0, resolution=250)
+    if width <= 0 or depth <= 0:
+        nan = np.full(n_points, np.nan)
+        return SolidificationField('longitudinal', np.zeros(n_points), nan, np.zeros(n_points, bool), nan,
+                                   nan, nan, nan, np.full((n_points, 3), np.nan))
+    z = np.sort(-depth * 0.5 * (1 + np.cos(np.linspace(0.02, 1.0, n_points) * np.pi))[::-1])  # dense near bottom
+    y = np.zeros_like(z)
+    x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
+    melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(y, z, x_grid, P, v, r, mat, T0)
+    G, R, cooling, direction, phi, spacing = _derive(v, dTx, dTy, dTz, consts)
+    return SolidificationField('longitudinal', y, z, melted, x_front, G, R, cooling, direction, phi, spacing,
+                               peak_temperature=T_peak, melting_temperature=mat['melting_temperature'],
+                               meltpool_width=width, meltpool_depth=depth)
+
+
+def solidification_summary(pool, n_points: int = 30) -> Dict[str, np.ndarray]:
     """
-    Solidification & microstructure estimator built on top of a MeltPool.
-
-    Example:
-        pool = MeltPool(material, params)
-        sol = Solidification(pool)            # or pool.solidification
-        field = sol.transverse_field()        # G, R, cooling rate over the y–z section
-        sol.plot_microstructure('transverse')
-        sol.plot_gr_map()
-
-    For vectorised MeltPools, `summary` returns per-grid-point statistics along
-    the centreline solidification front, and `plot_map` contours them.
+    Per-grid-point statistics along the centreline solidification front (arrays of MeltPool.shape):
+    G_mean, G_max (pool bottom), R_mean, cooling_rate_mean, cooling_rate_max, morphology_factor_mean,
+    and equiaxed_fraction_mean / spacing_mean when the Material carries the constants.
     """
-    melt_pool: MeltPool
-    _summary_cache: Optional[Dict[str, np.ndarray]] = field(default=None, repr=False)
-
-    # ------------------------------------------------------------------ helpers
-    def _point_inputs(self, idx: Optional[tuple]):
-        pool = self.melt_pool
-        mat = {}
-        for prop in ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature',
-                     'boiling_temperature', 'absorptivity', 'thermal_diffusivity']:
-            mat[prop] = pool.get_property(prop, idx)
-        laser_power = pool.get_property('laser_power', idx)
-        scan_speed = pool.get_property('scan_speed', idx)
-        beam_radius = pool.get_property('beam_radius', idx)
-        ambient_temperature = pool.get_property('ambient_temperature', idx)
-        return mat, laser_power, scan_speed, beam_radius, ambient_temperature
-
-    def _micro_constants(self, idx: Optional[tuple]):
-        mat = self.melt_pool.material
-
-        def _get(name):
-            val = getattr(mat, name, None)
-            if val is None:
-                return None
-            if idx is None or not self.melt_pool.is_vectorized:
-                return float(val)
-            return float(np.broadcast_to(val, self.melt_pool.shape)[idx])
-
-        return {name: _get(name) for name in
-                ['cet_coefficient', 'cet_exponent', 'nucleation_density',
-                 'spacing_coefficient', 'spacing_exponent']}
-
-    def _require_scalar_index(self, idx):
-        if self.melt_pool.is_vectorized and idx is None:
-            raise ValueError("MeltPool is vectorised: pass idx=(i, j, ...) to select a grid point.")
-        return idx if self.melt_pool.is_vectorized else None
-
-    def _derive(self, scan_speed, dTx, dTy, dTz, consts):
-        G = np.sqrt(dTx ** 2 + dTy ** 2 + dTz ** 2)
+    shape = pool.shape
+    out = {k: np.full(shape, np.nan) for k in SUMMARY_KEYS}
+    for idx in (list(np.ndindex(shape)) if len(shape) else [None]):
+        f = centreline_field(pool, idx, n_points)
+        if not np.any(f.melted):
+            continue
+        key = idx if idx is not None else ()
+        G, R, Tdot = f.temperature_gradient, f.solidification_rate, f.cooling_rate
+        out['G_mean'][key], out['G_max'][key] = np.nanmean(G), np.nanmax(G)
+        out['R_mean'][key] = np.nanmean(R)
+        out['cooling_rate_mean'][key], out['cooling_rate_max'][key] = np.nanmean(Tdot), np.nanmax(Tdot)
         with np.errstate(divide='ignore', invalid='ignore'):
-            R = scan_speed * dTx / G
-            direction = np.stack([dTx, dTy, dTz], axis=-1) / G[..., None]
-        R = np.clip(R, 0.0, scan_speed)
-        cooling = G * R
-        phi = None
-        if None not in (consts['cet_coefficient'], consts['cet_exponent'], consts['nucleation_density']):
-            phi = equiaxed_fraction(G, R, consts['cet_coefficient'], consts['cet_exponent'],
-                                    consts['nucleation_density'])
-        spacing = None
-        if None not in (consts['spacing_coefficient'], consts['spacing_exponent']):
-            spacing = characteristic_spacing(cooling, consts['spacing_coefficient'], consts['spacing_exponent'])
-        return G, R, cooling, direction, phi, spacing
-
-    # ------------------------------------------------------------ public fields
-    def transverse_field(self, idx: Optional[tuple] = None, resolution: int = 60) -> SolidificationField:
-        """
-        Solidification conditions over the full transverse (y–z) cross-section of the track.
-        Each point is evaluated where the trailing melting isotherm passes it.
-        """
-        idx = self._require_scalar_index(idx)
-        mat, P, v, r, T0 = self._point_inputs(idx)
-        consts = self._micro_constants(idx)
-
-        length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
-            P, v, r, mat, ambient_temperature=T0, resolution=250)
-        if width <= 0 or depth <= 0:
-            raise ValueError("No melt pool forms at these conditions (Eagar-Tsai peak < melting temperature).")
-
-        half_w = 0.5 * width * 1.04
-        y_axis = np.linspace(0.0, half_w, resolution // 2 + 1)
-        z_axis = np.linspace(-depth * 1.04, 0.0, resolution)
-        Y, Z = np.meshgrid(y_axis, z_axis)
-        x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
-
-        melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(Y, Z, x_grid, P, v, r, mat, T0)
-
-        # Mirror about y = 0 (dT/dy is odd in y).
-        Y = np.concatenate([-Y[:, :0:-1], Y], axis=1)
-        Z = np.concatenate([Z[:, :0:-1], Z], axis=1)
-        def mirror(a, sign=1.0):
-            left = a[:, :0:-1] if sign == 1.0 else sign * a[:, :0:-1]
-            return np.concatenate([left, a], axis=1)
-        melted, x_front, T_peak = mirror(melted), mirror(x_front), mirror(T_peak)
-        dTx, dTy, dTz = mirror(dTx), mirror(dTy, -1.0), mirror(dTz)
-
-        G, R, cooling, direction, phi, spacing = self._derive(v, dTx, dTy, dTz, consts)
-        return SolidificationField('transverse', Y, Z, melted, x_front, G, R, cooling, direction,
-                                   phi, spacing, peak_temperature=T_peak,
-                                   melting_temperature=mat['melting_temperature'],
-                                   meltpool_width=width, meltpool_depth=depth)
-
-    def centreline_field(self, idx: Optional[tuple] = None, n_points: int = 40) -> SolidificationField:
-        """ Solidification conditions along depth on the track centreline (y = 0, longitudinal plane). """
-        if idx is None:
-            idx = self._require_scalar_index(idx)
-        return self._centreline(idx, n_points)
-
-    def _centreline(self, idx, n_points):
-        mat, P, v, r, T0 = self._point_inputs(idx)
-        consts = self._micro_constants(idx)
-        length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
-            P, v, r, mat, ambient_temperature=T0, resolution=250)
-        if width <= 0 or depth <= 0:
-            nan = np.full(n_points, np.nan)
-            return SolidificationField('longitudinal', np.zeros(n_points), nan, np.zeros(n_points, bool), nan,
-                                       nan, nan, nan, np.full((n_points, 3), np.nan))
-        # Cosine spacing to resolve the steep change near the pool bottom.
-        z = -depth * 0.5 * (1 + np.cos(np.linspace(0.02, 1.0, n_points) * np.pi))[::-1]
-        z = np.sort(z)
-        y = np.zeros_like(z)
-        x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
-        melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(y, z, x_grid, P, v, r, mat, T0)
-        G, R, cooling, direction, phi, spacing = self._derive(v, dTx, dTy, dTz, consts)
-        return SolidificationField('longitudinal', y, z, melted, x_front, G, R, cooling, direction,
-                                   phi, spacing, peak_temperature=T_peak,
-                                   melting_temperature=mat['melting_temperature'],
-                                   meltpool_width=width, meltpool_depth=depth)
-
-    # ---------------------------------------------------------------- summaries
-    @property
-    def summary(self) -> Dict[str, np.ndarray]:
-        """
-        Per-grid-point statistics along the centreline solidification front (arrays of MeltPool.shape):
-            G_mean, G_max (pool bottom), R_mean, cooling_rate_mean, cooling_rate_max,
-            morphology_factor_mean, and equiaxed_fraction_mean / spacing_mean when constants exist.
-        """
-        if self._summary_cache is not None:
-            return self._summary_cache
-        shape = self.melt_pool.shape
-        keys = ['G_mean', 'G_max', 'R_mean', 'cooling_rate_mean', 'cooling_rate_max',
-                'morphology_factor_mean', 'equiaxed_fraction_mean', 'spacing_mean']
-        out = {k: np.full(shape, np.nan) for k in keys}
-        indices = list(np.ndindex(shape)) if len(shape) else [None]
-        for idx in indices:
-            f = self._centreline(idx, 30)
-            if not np.any(f.melted):
-                continue
-            key = idx if idx is not None else ()
-            G, R, Tdot = f.temperature_gradient, f.solidification_rate, f.cooling_rate
-            out['G_mean'][key] = np.nanmean(G)
-            out['G_max'][key] = np.nanmax(G)
-            out['R_mean'][key] = np.nanmean(R)
-            out['cooling_rate_mean'][key] = np.nanmean(Tdot)
-            out['cooling_rate_max'][key] = np.nanmax(Tdot)
-            with np.errstate(divide='ignore', invalid='ignore'):
-                out['morphology_factor_mean'][key] = np.nanmean(np.where(R > 0, G / R, np.nan))
-            if f.equiaxed_fraction is not None:
-                out['equiaxed_fraction_mean'][key] = np.nanmean(f.equiaxed_fraction)
-            if f.characteristic_spacing is not None:
-                out['spacing_mean'][key] = np.nanmean(f.characteristic_spacing)
-        self._summary_cache = out
-        return out
-
-    # -------------------------------------------------------------------- plots
-    def plot_fields(self, idx: Optional[tuple] = None, resolution: int = 60, save_path: Optional[str] = None):
-        """ Contour maps of G, R, cooling rate and G/R over the transverse section. """
-        from .solidification_plots import plot_transverse_fields
-        return plot_transverse_fields(self, self.transverse_field(idx, resolution), save_path=save_path)
-
-    def plot_gr_map(self, idx: Optional[tuple] = None, resolution: int = 60, save_path: Optional[str] = None):
-        """ Solidification (G–R) map of every point in the section, with iso-lines and CET bounds. """
-        from .solidification_plots import plot_gr_map
-        return plot_gr_map(self, self.transverse_field(idx, resolution), idx=idx, save_path=save_path)
-
-    def plot_microstructure(self, view: str = 'transverse', idx: Optional[tuple] = None,
-                            grain_spacing: Optional[float] = None, seed: int = 0,
-                            resolution: int = 160, save_path: Optional[str] = None):
-        """
-        Schematic grain structure: columnar grains traced epitaxially from the fusion line
-        along the local growth direction, plus equiaxed grains wherever the CET model
-        predicts phi > 0.49 (requires CET constants on the Material).
-
-        view: 'transverse' (y–z cross-section) or 'longitudinal' (x–z, along the scan).
-        grain_spacing: seed spacing of columnar grains along the fusion line [m]
-                       (default: melt pool width / 20, i.e. inherited grain width).
-        """
-        from .solidification_plots import plot_microstructure
-        return plot_microstructure(self, view=view, idx=idx, grain_spacing=grain_spacing, seed=seed,
-                                   resolution=resolution, save_path=save_path)
-
-    def plot_map(self, quantity: str, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None,
-                 save_path: Optional[str] = None):
-        """ Contours a `summary` quantity (e.g. 'cooling_rate_mean') over a 2D slice of a parameter grid. """
-        from .solidification_plots import plot_summary_map
-        return plot_summary_map(self, quantity, x_axis, y_axis, fixed_indices, save_path=save_path)
+            out['morphology_factor_mean'][key] = np.nanmean(np.where(R > 0, G / R, np.nan))
+        if f.equiaxed_fraction is not None:
+            out['equiaxed_fraction_mean'][key] = np.nanmean(f.equiaxed_fraction)
+        if f.characteristic_spacing is not None:
+            out['spacing_mean'][key] = np.nanmean(f.characteristic_spacing)
+    return out

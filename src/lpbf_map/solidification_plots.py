@@ -14,7 +14,7 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.spatial import cKDTree
 
 from .solidification import (
-    FULLY_COLUMNAR_FRACTION, FULLY_EQUIAXED_FRACTION, cet_boundary_gradient,
+    FULLY_COLUMNAR_FRACTION, FULLY_EQUIAXED_FRACTION, cet_boundary_gradient, micro_constants,
 )
 from .units import get_parameter_formatting
 
@@ -30,7 +30,7 @@ def _fusion_outline(ax, field, scale=_UM, **kw):
         ax.contour(field.y * scale, field.z * scale, field.peak_temperature, levels=[T_m], **style)
 
 
-def plot_transverse_fields(solidification, field, save_path: Optional[str] = None):
+def plot_transverse_fields(pool, field, save_path: Optional[str] = None):
     """ 2×2 contour maps of G, R, cooling rate and G/R across the transverse section. """
     panels = [
         (field.temperature_gradient, 'Temperature gradient G', 'K/m', True),
@@ -58,14 +58,14 @@ def plot_transverse_fields(solidification, field, save_path: Optional[str] = Non
         ax.set_ylabel('Z (µm)')
         cbar = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap='inferno'), ax=ax, shrink=0.9)
         cbar.set_label(unit)
-    name = solidification.melt_pool.material.name
+    name = pool.material.name
     fig.suptitle(f'{name} Solidification Conditions (transverse section)', fontsize=14)
     if save_path:
         plt.savefig(save_path, dpi=300, bbox_inches='tight')
     return fig, axes
 
 
-def plot_gr_map(solidification, field, idx=None, save_path: Optional[str] = None):
+def plot_gr_map(pool, field, idx=None, save_path: Optional[str] = None):
     """
     Solidification map: every point of the section in G–R space (coloured by depth),
     with iso-lines of cooling rate (G·R) and morphology factor (G/R), and the Hunt/Gäumann
@@ -102,8 +102,8 @@ def plot_gr_map(solidification, field, idx=None, save_path: Optional[str] = None
         if np.any((G_line > G_lo) & (G_line < G_hi)):
             ax.plot(R_line, G_line, color='0.75', lw=0.8, ls=':', zorder=1)
 
-    mat = solidification.melt_pool.material
-    consts = solidification._micro_constants(idx if solidification.melt_pool.is_vectorized else None)
+    mat = pool.material
+    consts = micro_constants(pool, idx if pool.is_vectorized else None)
     if None not in (consts['cet_coefficient'], consts['cet_exponent'], consts['nucleation_density']):
         args = (consts['cet_coefficient'], consts['cet_exponent'], consts['nucleation_density'])
         G_col = cet_boundary_gradient(R_line, FULLY_COLUMNAR_FRACTION, *args)
@@ -147,7 +147,7 @@ def _equiaxed_labels(points, n0, area_bounds, rng, start_label):
     return start_label + nearest
 
 
-def _transverse_grains(solidification, field, grain_spacing, seed, resolution, idx=None):
+def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
     y_axis = field.y[0, :]
     z_axis = field.z[:, 0]
     G = field.temperature_gradient
@@ -229,7 +229,7 @@ def _transverse_grains(solidification, field, grain_spacing, seed, resolution, i
                                       bounds_error=False, fill_value=0.0)(np.c_[PZ.ravel(), PY.ravel()])
         eq = inside & (phi > FULLY_EQUIAXED_FRACTION)
         if eq.any():
-            n0 = solidification._micro_constants(idx)['nucleation_density']
+            n0 = micro_constants(pool, idx)['nucleation_density']
             eq_labels = _equiaxed_labels(flat[eq], n0, ((py[0], py[-1]), (pz[0], 0)), rng, n_labels)
             label_img[eq] = eq_labels
             n_labels = int(eq_labels.max()) + 1
@@ -238,7 +238,7 @@ def _transverse_grains(solidification, field, grain_spacing, seed, resolution, i
     return PY, PZ, label_img.reshape(PY.shape), n_labels, boundary, eq_mask
 
 
-def _longitudinal_grains(solidification, field, grain_spacing, seed, resolution, idx=None):
+def _longitudinal_grains(pool, field, grain_spacing, seed, resolution, idx=None):
     m = field.melted & np.isfinite(field.temperature_gradient)
     z = field.z[m]
     gx = field.growth_direction[m, 0]
@@ -270,7 +270,7 @@ def _longitudinal_grains(solidification, field, grain_spacing, seed, resolution,
         phi = np.interp(PZ, z, np.nan_to_num(field.equiaxed_fraction[m]))
         eq = inside & (phi > FULLY_EQUIAXED_FRACTION)
         if eq.any():
-            n0 = solidification._micro_constants(idx)['nucleation_density']
+            n0 = micro_constants(pool, idx)['nucleation_density']
             pts = np.c_[PX[eq], PZ[eq]]
             eq_labels = _equiaxed_labels(pts, n0, ((0, window), (-depth, 0)), rng, n_labels)
             label_img[eq] = eq_labels
@@ -279,24 +279,24 @@ def _longitudinal_grains(solidification, field, grain_spacing, seed, resolution,
     return PX, PZ, label_img, n_labels, (z_fine, drift), eq_mask
 
 
-def plot_microstructure(solidification, view='transverse', idx=None, grain_spacing=None, seed=0,
+def plot_microstructure(pool, view='transverse', idx=None, grain_spacing=None, seed=0,
                         resolution=160, save_path: Optional[str] = None):
     """ Schematic grain map. See Solidification.plot_microstructure for the model. """
     if view not in ('transverse', 'longitudinal'):
         raise ValueError("view must be 'transverse' or 'longitudinal'.")
     if view == 'transverse':
-        field = solidification.transverse_field(idx, resolution=60)
+        field = pool.solidification_front('transverse', idx, 60)
     else:
-        field = solidification.centreline_field(idx, n_points=60)
+        field = pool.solidification_front('longitudinal', idx, 60)
     if grain_spacing is None:
         grain_spacing = field.meltpool_width / 20.0
 
     if view == 'transverse':
         AX1, AZ, labels, n_labels, outline, eq_mask = _transverse_grains(
-            solidification, field, grain_spacing, seed, resolution, idx)
+            pool, field, grain_spacing, seed, resolution, idx)
     else:
         AX1, AZ, labels, n_labels, outline, eq_mask = _longitudinal_grains(
-            solidification, field, grain_spacing, seed, resolution, idx)
+            pool, field, grain_spacing, seed, resolution, idx)
 
     span_h = AX1.max() - AX1.min()
     span_v = -AZ.min()
@@ -321,7 +321,7 @@ def plot_microstructure(solidification, view='transverse', idx=None, grain_spaci
 
     ax.set_ylabel('Z (µm)')
     ax.set_aspect('equal')
-    mat = solidification.melt_pool.material.name
+    mat = pool.material.name
     note = 'columnar (epitaxial, traced along ∇T)'
     if eq_mask is not None:
         note += ' + equiaxed (φ > 0.49)'
@@ -346,12 +346,11 @@ _SUMMARY_LABELS = {
 }
 
 
-def plot_summary_map(solidification, quantity, x_axis, y_axis, fixed_indices=None,
+def plot_summary_map(pool, quantity, x_axis, y_axis, fixed_indices=None,
                      save_path: Optional[str] = None):
-    pool = solidification.melt_pool
     if quantity not in _SUMMARY_LABELS:
         raise ValueError(f"Unknown quantity '{quantity}'. Choose from {list(_SUMMARY_LABELS)}.")
-    data_full = solidification.summary[quantity]
+    data_full = pool.solidification_summary[quantity]
     x_grid, y_grid, *_ = pool.slice_2d_dimensions(x_axis, y_axis, fixed_indices)
 
     shape = pool.shape

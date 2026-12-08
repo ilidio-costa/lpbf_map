@@ -58,7 +58,7 @@ flowchart TD
     Proc[ProcessParameters] --> Melt
     Melt --> PrintSpace[PrintabilitySpace]
     Defect[DefectSuite] --> PrintSpace
-    Melt --> Sol[Solidification]
+    Melt --> Sol["Solidification (G, R, microstructure)"]
 ```
 
 > For the full architecture diagram and object reference, see [`docs/object_reference.md`](docs/object_reference.md).
@@ -105,17 +105,16 @@ length, width, depth = pool.dimensions  # All in meters (SI)
 pool.plot_side_view()                   # Thermal cross-section visualization
 ```
 
-### `Solidification` — Thermal Gradient, Solidification Rate & Microstructure
+### Solidification & Microstructure (on `MeltPool`)
 Evaluates the Eagar-Tsai field on the trailing edge of the melt pool, where material re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
 
 ```python
-sol = pool.solidification                      # lazily built from the MeltPool
-field = sol.transverse_field()                 # G, R, G·R over the track cross-section
-sol.plot_fields()                              # contour maps of G, R, G·R, G/R
-sol.plot_gr_map()                              # G–R solidification map
-sol.plot_microstructure('transverse')          # schematic grain structure (also 'longitudinal')
-
-grid_pool.solidification.plot_map('cooling_rate_mean', 'laser_power', 'scan_speed')
+pool.temperature_gradient, pool.solidification_rate, pool.cooling_rate   # grid-shaped, like pool.depth
+front = pool.solidification_front('transverse')    # full G, R, G·R field over the cross-section
+pool.plot_solidification_fields()                   # contour maps of G, R, G·R, G/R
+pool.plot_gr_map()                                  # G–R solidification map
+pool.plot_microstructure('transverse')              # schematic grain structure (also 'longitudinal')
+grid_pool.plot_solidification_map('cooling_rate_mean', 'laser_power', 'scan_speed')
 ```
 
 Optional material constants switch on the Hunt/Gäumann columnar-to-equiaxed transition (`cet_coefficient`, `cet_exponent`, `nucleation_density`) and a cell-spacing law $\lambda = a_s (G R)^{-n_s}$ (`spacing_coefficient`, `spacing_exponent`). See [`examples/08_Solidification_Microstructure.ipynb`](examples/08_Solidification_Microstructure.ipynb).

@@ -13,7 +13,7 @@ Data needs (Material keys):
   ClyneDaviesCriterion            solidification path
   RDGCriterion                    path + liquid_viscosity, solidification_shrinkage, thermal_expansion,
                                   cavitation_pressure, and dendrite_arm_spacing or spacing-law constants;
-                                  G, R and cooling rate come from MeltPool.solidification
+                                  G, R and cooling rate come from the MeltPool
 A solidification path is a tabulated Scheil export (scheil_temperature + scheil_solid_fraction) or the
 analytic Scheil inputs (solvent_melting_temperature, liquidus_temperature, partition_coefficient,
 optional eutectic_temperature).
@@ -142,7 +142,7 @@ class RDGCriterion(HotCrackingCriterion):
     Rappaz–Drezet–Gremaud (1999). value = (dp_strain + dp_shrinkage) / dp_c, the interdendritic
     pressure drop relative to the cavitation depression; cracking when value > threshold (default 1).
     The strain rate is alpha_th · cooling rate; G, R and the cooling rate are the centreline means
-    from MeltPool.solidification. `max_strain_rate()` gives the classic RDG eps_max.
+    from MeltPool (temperature_gradient, solidification_rate, cooling_rate).
 
     EXPERIMENTAL: the integrals follow the widely cited form of the RDG equations and still need to
     be checked against the original paper; results depend strongly on `fs_coalescence` and λ2.
@@ -160,7 +160,7 @@ class RDGCriterion(HotCrackingCriterion):
             get('thermal_expansion'), get('cavitation_pressure')
         if path is None or None in (mu, beta, a_th, dpc):
             return np.nan
-        summary = melt_pool.solidification.summary
+        summary = melt_pool.solidification_summary
         key = idx if melt_pool.is_vectorized else ()
         G, R, Tdot = (float(summary[k][key]) for k in ('G_mean', 'R_mean', 'cooling_rate_mean'))
         if not np.isfinite(G):

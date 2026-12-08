@@ -315,7 +315,7 @@ class MeltPool:
     
     # Internal cache for lazy properties
     _cached_dimensions: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
-    _solidification: Optional[object] = field(default=None, repr=False)
+    _solidification_summary: Optional[dict] = field(default=None, repr=False)
     
     def __post_init__(self):
         """
@@ -444,16 +444,102 @@ class MeltPool:
         self._cached_dimensions = (length_array, width_array, depth_array)
         return self._cached_dimensions
 
+    # ------------------------------------------------ solidification & microstructure
+    # Evaluated on the trailing edge of the Eagar-Tsai melt pool (see solidification.py for the theory).
+    # Grid-shaped values are means along the centreline solidification front, cached on first use.
     @property
-    def solidification(self):
+    def solidification_summary(self) -> dict:
+        """ Dict of grid-shaped centreline statistics (G_mean, G_max, R_mean, cooling_rate_mean, ...). """
+        if self._solidification_summary is None:
+            from .solidification import solidification_summary
+            self._solidification_summary = solidification_summary(self)
+        return self._solidification_summary
+
+    def _scalar_or_array(self, key: str):
+        val = self.solidification_summary[key]
+        return float(val) if val.ndim == 0 else val
+
+    @property
+    def temperature_gradient(self) -> np.ndarray:
+        """ Mean temperature gradient G on the solidification front [K/m]. """
+        return self._scalar_or_array('G_mean')
+
+    @property
+    def max_temperature_gradient(self) -> np.ndarray:
+        """ Maximum G, at the pool bottom [K/m]. """
+        return self._scalar_or_array('G_max')
+
+    @property
+    def solidification_rate(self) -> np.ndarray:
+        """ Mean solidification rate R = v·cos(theta) on the front [m/s]. """
+        return self._scalar_or_array('R_mean')
+
+    @property
+    def cooling_rate(self) -> np.ndarray:
+        """ Mean cooling rate G·R on the front [K/s]. """
+        return self._scalar_or_array('cooling_rate_mean')
+
+    @property
+    def max_cooling_rate(self) -> np.ndarray:
+        """ Maximum cooling rate on the front [K/s]. """
+        return self._scalar_or_array('cooling_rate_max')
+
+    @property
+    def morphology_factor(self) -> np.ndarray:
+        """ Mean G/R on the front [K·s/m²]. """
+        return self._scalar_or_array('morphology_factor_mean')
+
+    @property
+    def equiaxed_fraction(self) -> np.ndarray:
+        """ Mean Hunt/Gäumann equiaxed fraction (NaN without the Material's CET constants) [-]. """
+        return self._scalar_or_array('equiaxed_fraction_mean')
+
+    @property
+    def cell_spacing(self) -> np.ndarray:
+        """ Mean cell / dendrite spacing from the Material's spacing law (NaN without it) [m]. """
+        return self._scalar_or_array('spacing_mean')
+
+    def solidification_front(self, view: str = 'transverse', idx: Optional[tuple] = None, resolution: int = 60):
         """
-        Lazily-built Solidification object: temperature gradient G, solidification rate R,
-        cooling rate, CET morphology and schematic microstructure plots.
+        Full solidification field (G, R, cooling rate, growth direction, ...) at one grid point.
+        view='transverse' → y–z cross-section; view='longitudinal' → depth profile on the centreline.
         """
-        if self._solidification is None:
-            from .solidification import Solidification
-            self._solidification = Solidification(self)
-        return self._solidification
+        from .solidification import transverse_field, centreline_field
+        if view == 'transverse':
+            return transverse_field(self, idx, resolution)
+        if view == 'longitudinal':
+            return centreline_field(self, idx, resolution)
+        raise ValueError("view must be 'transverse' or 'longitudinal'.")
+
+    def plot_solidification_fields(self, idx: Optional[tuple] = None, resolution: int = 60,
+                                   save_path: Optional[str] = None):
+        """ Contour maps of G, R, cooling rate and G/R over the transverse section. """
+        from .solidification_plots import plot_transverse_fields
+        return plot_transverse_fields(self, self.solidification_front('transverse', idx, resolution),
+                                      save_path=save_path)
+
+    def plot_gr_map(self, idx: Optional[tuple] = None, resolution: int = 60, save_path: Optional[str] = None):
+        """ Solidification (G–R) map of every point in the section, with iso-lines and CET limits. """
+        from .solidification_plots import plot_gr_map
+        return plot_gr_map(self, self.solidification_front('transverse', idx, resolution), idx=idx,
+                           save_path=save_path)
+
+    def plot_microstructure(self, view: str = 'transverse', idx: Optional[tuple] = None,
+                            grain_spacing: Optional[float] = None, seed: int = 0,
+                            resolution: int = 160, save_path: Optional[str] = None):
+        """
+        Schematic grain structure: epitaxial columnar grains traced along the growth direction,
+        axial grains where growth turns along the scan, equiaxed grains where phi > 0.49.
+        """
+        from .solidification_plots import plot_microstructure
+        return plot_microstructure(self, view=view, idx=idx, grain_spacing=grain_spacing, seed=seed,
+                                   resolution=resolution, save_path=save_path)
+
+    def plot_solidification_map(self, quantity: str, x_axis: str, y_axis: str,
+                                fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
+        """ Contours a solidification_summary quantity (e.g. 'cooling_rate_mean') over a 2D grid slice. """
+        from .solidification_plots import plot_summary_map
+        return plot_summary_map(self, quantity, x_axis, y_axis, fixed_indices, save_path=save_path)
 
     @property
     def length(self) -> np.ndarray:

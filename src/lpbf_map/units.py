@@ -21,7 +21,9 @@ PARAMETER_UNITS = {
     'interlayer_time': 's',
     'jump_time': 's',
     'rescan_delay': 's',
-    'track_length': 'm'
+    'track_length': 'm',
+    'liquidus_temperature': 'K',
+    'solidus_temperature': 'K'
 }
 
 def get_parameter_formatting(param_name: str):

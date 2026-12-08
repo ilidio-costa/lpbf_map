@@ -13,7 +13,6 @@ from .materials import Material
 from .parameters import ProcessParameters
 from .meltpool import MeltPool
 from .printability import PrintabilitySpace
-from .solidification import Solidification
 from .heat_accumulation import ScanStrategy, ThermalHistory
 from .design import DesignSpace, CandidateSet, DesignTable
 from .calibration import MeasurementSet, MeltPoolCalibrator, CalibrationResult, GaussianProcess, next_experiments

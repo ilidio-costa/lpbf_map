@@ -33,7 +33,7 @@ def test_vectorised_field_matches_scalar_solver_and_gradient():
 
 def test_centreline_solidification_trends():
     pool = MeltPool(MAT, ProcessParameters(250, 1.0, 50e-6))
-    f = pool.solidification.centreline_field()
+    f = pool.solidification_front('longitudinal')
     G, R = f.temperature_gradient[f.melted], f.solidification_rate[f.melted]
     # R rises from ~0 at the pool bottom to the scan speed at the surface; G falls.
     assert R[0] < 0.1 and R[-1] > 0.95
@@ -45,7 +45,7 @@ def test_centreline_solidification_trends():
 
 def test_transverse_field_symmetry():
     pool = MeltPool(MAT, ProcessParameters(250, 1.0, 50e-6))
-    f = pool.solidification.transverse_field(resolution=30)
+    f = pool.solidification_front('transverse', resolution=30)
     assert np.allclose(np.nan_to_num(f.temperature_gradient), np.nan_to_num(f.temperature_gradient[:, ::-1]))
     assert f.melted.any()
 
@@ -60,17 +60,18 @@ def test_cet_inversion_roundtrip():
 def test_grid_summary_and_plots():
     P, V = np.meshgrid([150.0, 300.0], [0.8, 1.5])
     pool = MeltPool(MAT, ProcessParameters(P, V, 50e-6))
-    s = pool.solidification.summary
+    s = pool.solidification_summary
     assert s['cooling_rate_mean'].shape == (2, 2)
     # Faster scanning → higher cooling rate at fixed power.
     assert s['cooling_rate_mean'][1, 0] > s['cooling_rate_mean'][0, 0]
-    pool.solidification.plot_map('G_mean', 'laser_power', 'scan_speed')
-    pool.solidification.plot_microstructure('longitudinal', idx=(0, 1), resolution=40)
+    pool.plot_solidification_map('G_mean', 'laser_power', 'scan_speed')
+    pool.plot_microstructure('longitudinal', idx=(0, 1), resolution=40)
+    assert pool.cooling_rate.shape == (2, 2) and np.allclose(pool.cooling_rate, s['cooling_rate_mean'], equal_nan=True)
 
 
 def test_material_loads_optional_microstructure_constants():
     m = Material.from_dict({**MAT_DICT, 'cet_coefficient': 1e6, 'cet_exponent': 3.0,
                             'nucleation_density': 1e15})
     pool = MeltPool(m, ProcessParameters(250, 1.0, 50e-6))
-    f = pool.solidification.centreline_field()
+    f = pool.solidification_front('longitudinal')
     assert f.equiaxed_fraction is not None and f.morphology is not None
