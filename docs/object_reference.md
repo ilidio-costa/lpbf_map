@@ -133,14 +133,14 @@ pool = MeltPool(material=material, parameters=params)
 **Note**: Defect classes are **not** exported from the top-level package and must be imported directly from `lpbf_map.defects`.
 
 ### Available Criteria
-* `LackOfFusionCriterion()`: Ensures depth exceeds layer thickness based on geometric hatch spacing overlap.
+* `LackOfFusionCriterion()`: Seede et al. (2020) inter-track overlap: lack of fusion when (h/W)² + t/(t+D) ≥ 1.
 * `LackOfFusionDepthRatioCriterion(threshold=1.0)`: Ensures depth exceeds `layer_thickness * threshold`.
 * `BallingYadroitsevCriterion()`: Ensures `(π * width / length) <= sqrt(2/3)` to prevent capillary instability.
 * `BallingPlateauRayleighCriterion(threshold=2.3)`: Ensures the length-to-width ratio does not exceed the threshold.
 * `KeyholeCriterion(threshold=2.3)`: Ensures the width-to-depth ratio does not fall below the threshold.
-* `KeyholeGeometricCriterion(threshold=2.0)`: Ensures the width-to-depth ratio does not fall below the threshold.
+* `KeyholeGeometricCriterion(threshold=2.0)`: Flags keyholing when the depth exceeds `threshold` beam radii (D > threshold·a). For the width-to-depth ratio (W/D < threshold) use `KeyholeCriterion`.
 * `KeyholeGanCriterion()`: Energy density threshold based on Gan's keyhole model.
-* `KeyholeKingCriterion()`: Dimensionless enthalpy boundary check based on King's keyhole model.
+* `KeyholeKingCriterion(threshold=None)`: King et al. (2014) normalised enthalpy ΔH/h_s = A·P/(h_s·√(π·α·v·σ³)), h_s = ρ·c_p·T_m, σ = a/√2; keyhole when above π·T_b/T_m (default) or a given threshold.
 
 ### Initialization
 ```python
@@ -175,3 +175,14 @@ space.evaluate()
 * `slice_2d(x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]`: Returns the X, Y grids and 2D defect map for a given slice.
 * `plot_2d(x_axis="scan_speed", y_axis="laser_power", fixed_indices=None, save_path=None)`: Extracts a 2D plane and plots the full color-coded processing map with safe zones and defect boundaries.
 * `plot_3d_safe_zone(x_axis="scan_speed", y_axis="laser_power", z_axis="beam_radius", save_path=None)`: Renders a 3D volume showing how the safe printability window shifts across a third variable (like beam radius or hatch spacing).
+
+
+### Article criterion labels
+
+| Article label | Class |
+| :--- | :--- |
+| ball01 | `BallingPlateauRayleighCriterion()` (L/W ≥ 2.3) |
+| ball02 | `BallingYadroitsevCriterion()` (πW/L ≤ √(2/3)) |
+| lof01 | `LackOfFusionDepthRatioCriterion(threshold=1.0)` (D ≤ t; default 1.5 is the 50 % overlap variant) |
+| lof04 | `LackOfFusionCriterion()` (Seede overlap) |
+| key06 | `KeyholeCriterion(threshold=2.3)` (W/D < 2.3) |

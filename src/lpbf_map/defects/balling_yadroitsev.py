@@ -1,23 +1,29 @@
-from .base import DefectCriterion
+import numpy as np
 from typing import Tuple
+
+from .base import DefectCriterion
 from ..meltpool import MeltPool
+
 
 class BallingYadroitsevCriterion(DefectCriterion):
     """
-    Yadroitsev criterion for Balling.
-    Returns True if the melt track width is too narrow compared to the layer thickness.
+    Yadroitsev et al. (2010) stability criterion for a melt track (partially wetting cylinder
+    segment), as used by Zhu et al. 2021 and Sheikh et al. 2024:
+
+        π · W / L > sqrt(2/3)   →  stable track;     π · W / L ≤ sqrt(2/3)  →  balling
+
+    with melt-pool width W and length L. `threshold` defaults to sqrt(2/3).
+    (Earlier versions flagged W / t < 1; that is not Yadroitsev's criterion.)
     """
-    def __init__(self, threshold: float = 1.0):
+    def __init__(self, threshold: float = float(np.sqrt(2.0 / 3.0))):
         self.threshold = threshold
-        
-    def check(self, melt_pool: MeltPool, idx: Tuple[int, ...]) -> bool:
+
+    def value(self, melt_pool: MeltPool, idx: Tuple[int, ...] = ()) -> float:
         width = float(melt_pool.width[idx] if melt_pool.is_vectorized else melt_pool.width)
-        layer_thickness = melt_pool.get_property('layer_thickness', idx)
-        
-        if layer_thickness is None:
-            return False
-            
-        if width == 0:
-            return True
-            
-        return (width / layer_thickness) < self.threshold
+        length = float(melt_pool.length[idx] if melt_pool.is_vectorized else melt_pool.length)
+        if length <= 0:
+            return float('inf')         # no melt track: nothing to break up
+        return np.pi * width / length
+
+    def check(self, melt_pool: MeltPool, idx: Tuple[int, ...]) -> bool:
+        return bool(self.value(melt_pool, idx) <= self.threshold)

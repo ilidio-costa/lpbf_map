@@ -4,8 +4,10 @@ from ..meltpool import MeltPool
 
 class KeyholeGeometricCriterion(DefectCriterion):
     """
-    Geometric Ratio criterion for Keyhole porosity.
-    Returns True if the melt pool is too deep relative to its width (W/D < threshold).
+    Depth-to-beam-radius criterion for keyhole porosity.
+    Returns True if the melt pool is deeper than `threshold` beam radii (D > threshold · a).
+    For the width-to-depth ratio criterion (W/D < threshold, "key06" in the article) use
+    KeyholeCriterion.
     """
     def __init__(self, threshold: float = 2.0):
         self.threshold = threshold

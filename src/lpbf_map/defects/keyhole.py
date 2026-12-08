@@ -9,8 +9,8 @@ class KeyholeCriterion(DefectCriterion):
         self.threshold = threshold
         
     def check(self, melt_pool, idx: tuple) -> bool:
-        width = float(melt_pool.width[idx])
-        depth = float(melt_pool.depth[idx])
+        width = float(melt_pool.width[idx] if melt_pool.is_vectorized else melt_pool.width)
+        depth = float(melt_pool.depth[idx] if melt_pool.is_vectorized else melt_pool.depth)
         
         if depth == 0:
             return False # No depth means no keyhole
