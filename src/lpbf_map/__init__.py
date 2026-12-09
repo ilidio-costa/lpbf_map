@@ -12,6 +12,8 @@ except Exception:  # not installed (e.g. running from a source checkout)
 from .materials import Material
 from .parameters import ProcessParameters
 from .meltpool import MeltPool
+from .ring_meltpool import RingMeltPool, RingDimensions, Flank
+from .ring_printability import RingPrintabilityMap
 from .printability import PrintabilitySpace
 from .heat_accumulation import ScanStrategy, ThermalHistory
 from .design import DesignSpace, CandidateSet, DesignTable
