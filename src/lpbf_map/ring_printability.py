@@ -49,7 +49,7 @@ class RingPrintabilityMap:
         rpm.evaluate()                      # parallel over grid points (joblib if installed)
         rpm.plot_map(); rpm.plot_individual_defects(); rpm.plot_indicator('flank_aspect_ratio')
 
-    Defect priority on overlap: keyhole > lack of fusion > balling (the highest id wins).
+    Defect priority on overlap follows DefectSuite: the lowest id wins (balling > lack of fusion > keyhole).
     """
 
     def __init__(self, material: Material, ring_radius: float, laser_power: Sequence[float],
@@ -90,11 +90,11 @@ class RingPrintabilityMap:
             rows = [_evaluate_point(*args, P, v, *tail) for P, v in pts]
         shape = (self.laser_power.size, self.scan_speed.size)
         self.results = {k: np.array([r[k] for r in rows]).reshape(shape) for k in rows[0]}
-        dm = np.zeros(shape, dtype=int)
-        dm[self.results['balling']] = 1
+        dm = np.zeros(shape, dtype=int)          # lowest id wins, as in DefectSuite
+        dm[self.results['keyhole']] = 3
         if 2 in self.defect_labels:
             dm[self.results['lack_of_fusion']] = 2
-        dm[self.results['keyhole']] = 3
+        dm[self.results['balling']] = 1
         self.defect_map = dm
         return self
 
