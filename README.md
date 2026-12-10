@@ -161,6 +161,21 @@ result = MeltPoolCalibrator(material, MeasurementSet.from_csv('tracks.csv'), fix
 print(result.summary())
 ```
 
+### `DEDProcessParameters` / `DEDMeltPool` — Powder-Fed Laser DED (DED-LB/p)
+Blown-powder DED on the same conduction core. Beam attenuation by the powder, catchment efficiency, the energy
+spent melting the caught powder and the added mass give track **width, height, depth, dilution, wetting angle and
+catchment**. `DEDMeltPool` plugs into `PrintabilitySpace` and has five DED criteria (dilution window, wetting angle,
+catchment, layer-height mismatch); `LackOfFusionCriterion` uses the predicted track height as the layer thickness.
+`DEDCalibrator` is optional. Validation and limits are in [`docs/ded_report.md`](docs/ded_report.md).
+
+```python
+from lpbf_map import DEDProcessParameters, DEDMeltPool
+params = DEDProcessParameters(laser_power=P_grid, scan_speed=v_grid, beam_radius=0.6e-3,
+                              powder_spot_radius=1.0e-3, powder_feed_rate=5 / 6e4)   # SI: kg/s
+pool = DEDMeltPool(material, params)
+pool.width, pool.track_height, pool.depth, pool.dilution, pool.catchment_efficiency
+```
+
 ### `PrintabilitySpace` — The Orchestrator
 Evaluates a full parameter grid through the `DefectSuite` rules engine to classify every coordinate as Safe or Defective.
 

@@ -23,7 +23,13 @@ PARAMETER_UNITS = {
     'rescan_delay': 's',
     'track_length': 'm',
     'liquidus_temperature': 'K',
-    'solidus_temperature': 'K'
+    'solidus_temperature': 'K',
+    'powder_feed_rate': 'kg/s',
+    'powder_spot_radius': 'm',
+    'particle_radius': 'm',
+    'particle_velocity': 'm/s',
+    'interaction_length': 'm',
+    'latent_heat_fusion': 'J/kg',
 }
 
 def get_parameter_formatting(param_name: str):
@@ -34,6 +40,15 @@ def get_parameter_formatting(param_name: str):
     if param_name in ['beam_radius', 'hatch_spacing', 'layer_thickness']:
         scale = 1e6
         unit = 'µm'
+    elif param_name in ['powder_spot_radius', 'interaction_length']:
+        scale = 1e3
+        unit = 'mm'
+    elif param_name == 'particle_radius':
+        scale = 1e6
+        unit = 'µm'
+    elif param_name == 'powder_feed_rate':
+        scale = 6e4
+        unit = 'g/min'
     elif param_name == 'absorptivity':
         scale = 100.0
         unit = '%'

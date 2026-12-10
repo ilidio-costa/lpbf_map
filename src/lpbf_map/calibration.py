@@ -63,6 +63,10 @@ _PRIORS = {
     'absorptivity': 'logit',
     'beam_radius_scale': 'log',
     'depth_scale': 'log',
+    # DED (DEDCalibrator only)
+    'conductivity_scale': 'log',     # effective conductivity k_eff = s·k (Marangoni-flow correction)
+    'powder_spot_scale': 'log',      # effective powder-stream radius r_s,eff = s·r_s
+    'powder_feed_scale': 'log',      # actual / set-point powder feed rate (feeder calibration)
 }
 
 
@@ -114,14 +118,15 @@ class CalibrationResult:
 
 class MeltPoolCalibrator:
     """ Bayesian calibration (MAP + Laplace) of melt-pool model parameters against measurements. """
+    SUPPORTED = ('absorptivity', 'beam_radius_scale', 'depth_scale')
 
     def __init__(self, material: Material, measurements: MeasurementSet, fixed: Optional[Dict[str, float]] = None,
                  parameters: Sequence[str] = ('absorptivity', 'beam_radius_scale'),
                  priors: Optional[Dict[str, tuple]] = None, relative_noise: float = 0.08,
                  strategy=None):
-        unknown = set(parameters) - set(_PRIORS)
+        unknown = set(parameters) - set(self.SUPPORTED)
         if unknown:
-            raise ValueError(f"Unknown calibration parameters {unknown}; choose from {list(_PRIORS)}.")
+            raise ValueError(f"Unknown calibration parameters {unknown}; choose from {list(self.SUPPORTED)}.")
         self.material, self.data = material, measurements
         self.fixed = dict(fixed or {})
         self.names = list(parameters)
@@ -129,7 +134,9 @@ class MeltPoolCalibrator:
         self.strategy = strategy
         T0 = self.fixed.get('ambient_temperature', 298.15)
         default = {'absorptivity': (float(np.mean(material.resolve(T0).absorptivity)), 0.15),
-                   'beam_radius_scale': (1.0, 0.15), 'depth_scale': (1.0, 0.2)}
+                   'beam_radius_scale': (1.0, 0.15), 'depth_scale': (1.0, 0.2),
+                   'conductivity_scale': (1.0, 0.5), 'powder_spot_scale': (1.0, 0.3),
+                   'powder_feed_scale': (1.0, 0.3)}
         self.priors = {k: (priors or {}).get(k, default[k]) for k in self.names}
         self.n_evaluations = 0
 
@@ -176,10 +183,15 @@ class MeltPoolCalibrator:
         return float(lp)
 
     # --------------------------------------------------------------------- fit
-    def fit(self, start: Optional[Dict[str, float]] = None, hessian_step: float = 0.05) -> CalibrationResult:
+    def fit(self, start: Optional[Dict[str, float]] = None, hessian_step: float = 0.05,
+            initial_step: float = 0.3) -> CalibrationResult:
         z0 = np.array([_to_free(k, (start or {}).get(k, self.priors[k][0])) for k in self.names])
+        # Explicit initial simplex: SciPy's default perturbs zero entries by only 2.5e-4, and every
+        # log-scaled parameter starts at z = 0 (scale 1), so the default simplex barely explores them.
+        simplex = np.vstack([z0, z0 + initial_step * np.eye(len(z0))])
         res = minimize(lambda z: -self.log_posterior(z), z0, method='Nelder-Mead',
-                       options={'xatol': 1e-3, 'fatol': 1e-3, 'maxiter': 400})
+                       options={'xatol': 1e-3, 'fatol': 1e-3, 'maxiter': 400 * len(z0),
+                                'initial_simplex': simplex})
         z = res.x
         H = _hessian(lambda q: -self.log_posterior(q), z, hessian_step)
         try:

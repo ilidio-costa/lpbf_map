@@ -16,4 +16,7 @@ from .printability import PrintabilitySpace
 from .heat_accumulation import ScanStrategy, ThermalHistory
 from .design import DesignSpace, CandidateSet, DesignTable
 from .calibration import MeasurementSet, MeltPoolCalibrator, CalibrationResult, GaussianProcess, next_experiments
+from .ded_parameters import DEDProcessParameters
+from .ded_meltpool import DEDMeltPool
+from .ded_calibration import DEDCalibrator
 from .units import PARAMETER_UNITS, format_parameter_label, get_parameter_formatting

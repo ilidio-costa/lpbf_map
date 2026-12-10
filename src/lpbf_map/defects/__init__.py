@@ -9,6 +9,8 @@ from .keyhole_geometric import KeyholeGeometricCriterion
 from .lof_depth_ratio import LackOfFusionDepthRatioCriterion
 from .hot_cracking import (HotCrackingCriterion, FreezingRangeCriterion, TerminalFreezingRangeCriterion,
                            KouIndexCriterion, ClyneDaviesCriterion, RDGCriterion)
+from .ded import (InsufficientDilutionCriterion, ExcessiveDilutionCriterion, WettingAngleCriterion,
+                  LowCatchmentCriterion, LayerHeightMismatchCriterion)
 
 __all__ = [
     "DefectCriterion",
@@ -27,4 +29,9 @@ __all__ = [
     "KouIndexCriterion",
     "ClyneDaviesCriterion",
     "RDGCriterion",
+    "InsufficientDilutionCriterion",
+    "ExcessiveDilutionCriterion",
+    "WettingAngleCriterion",
+    "LowCatchmentCriterion",
+    "LayerHeightMismatchCriterion",
 ]

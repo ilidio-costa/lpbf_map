@@ -124,6 +124,7 @@ class Material:
     thermal_expansion: Optional[Union[float, np.ndarray]] = None             # alpha_th [1/K], RDG
     cavitation_pressure: Optional[Union[float, np.ndarray]] = None           # cavitation depression dp_c [Pa], RDG
     dendrite_arm_spacing: Optional[Union[float, np.ndarray]] = None          # lambda_2 [m], RDG (else spacing law)
+    latent_heat_fusion: Optional[Union[float, np.ndarray]] = None            # L_f [J/kg], DED powder-melting sink
     # --- How temperature tables become constants (see resolve) ---
     property_evaluation: Union[str, float] = 'mean'
 
@@ -132,7 +133,8 @@ class Material:
                       'liquidus_temperature', 'solidus_temperature', 'solvent_melting_temperature',
                       'partition_coefficient', 'eutectic_temperature', 'scheil_temperature',
                       'scheil_solid_fraction', 'liquid_viscosity', 'solidification_shrinkage',
-                      'thermal_expansion', 'cavitation_pressure', 'dendrite_arm_spacing')
+                      'thermal_expansion', 'cavitation_pressure', 'dendrite_arm_spacing',
+                      'latent_heat_fusion')
 
     def __post_init__(self):
         """
