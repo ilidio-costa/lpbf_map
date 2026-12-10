@@ -265,6 +265,18 @@ A ring inflates the overall width, so the criteria are applied to the parts of t
   <img src="examples/plots/2d_dimensions.png" alt="melt_pool_dimensions" width="450">
 </div>
 
+### Ring Melt Pool Thermal Views
+Top view with the ring outline, longitudinal side view, and transverse cross-section with the melting (cyan) and boiling (white) isotherms, the flanks and the neighbouring tracks.
+<div align="center">
+  <img src="examples/plots/ring_top_view.png" alt="ring_top_view" width="450">
+</div>
+<div align="center">
+  <img src="examples/plots/ring_side_view.png" alt="ring_side_view" width="450">
+</div>
+<div align="center">
+  <img src="examples/plots/ring_cross_section.png" alt="ring_cross_section" width="450">
+</div>
+
 ### Gaussian vs Ring Heat Source
 <div align="center">
   <img src="examples/plots/gauss_vs_ring_sections.png" alt="gaussian_vs_ring_sections" width="450">
