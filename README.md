@@ -84,6 +84,18 @@ material = Material.from_dict({"density": 6100, "specific_heat": 510, ...}, name
 
 **Key properties:** `density`, `specific_heat`, `thermal_conductivity`, `melting_temperature`, `boiling_temperature`, `absorptivity`, `thermal_diffusivity` (auto-computed).
 
+#### Temperature-dependent properties
+Any of `density`, `specific_heat`, `thermal_conductivity`, `thermal_diffusivity`, `absorptivity` and `electrical_resistivity` can be a table of points instead of a constant (two points, e.g. room and high temperature, are enough). Values are interpolated linearly and, by default, averaged over $[T_0, T_m]$, so the effective properties follow the ambient / preheat temperature of each grid point. Constants work exactly as before.
+
+```python
+material = Material.from_dict({
+    "thermal_conductivity": {"temperature": [298, 1000, 1877], "value": [6.7, 17.5, 28.0]},
+    "specific_heat": {"temperature": [298, 1877], "value": [546, 800]},
+    "density": 4420, "melting_temperature": 1877, "boiling_temperature": 3560, "absorptivity": 0.6,
+}, name="Ti-6Al-4V")                      # property_evaluation: 'mean' (default), 'ambient', 'melting' or a T [K]
+material.plot_properties(ambient_temperature=[298, 473])
+```
+
 ### `ProcessParameters` — The Operational Domain
 Captures variable machine configurations. Supports both **scalar** (single point) and **vectorized** (`numpy.ndarray`) inputs for rapid grid evaluation.
 

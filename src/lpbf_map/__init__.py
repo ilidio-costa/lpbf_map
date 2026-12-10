@@ -9,7 +9,7 @@ try:
 except Exception:  # not installed (e.g. running from a source checkout)
     __version__ = "2.0.1"
 
-from .materials import Material
+from .materials import Material, TemperatureTable
 from .parameters import ProcessParameters
 from .meltpool import MeltPool
 from .ring_meltpool import RingMeltPool, RingDimensions, Flank
