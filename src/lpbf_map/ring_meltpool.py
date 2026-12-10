@@ -172,6 +172,9 @@ class RingMeltPool:
     Eagar-Tsai solution. Scalar process parameters only. `parameters.beam_radius` is the 1/e radius
     of the Gaussian blur applied to the ring line (and of the centre spot unless `center_radius` is given).
 
+    Temperature-dependent material properties (TemperatureTable) are resolved to effective constants
+    for `parameters.ambient_temperature` on construction, as in MeltPool.
+
     Dimensions are found without assuming where the hottest or deepest point is: the surface
     envelopes max_y T(x, y, 0) and max_x T(x, y, 0) give length and width, and the envelope
     max_x T(x, y, z) gives the depth profile d(y).
@@ -193,6 +196,11 @@ class RingMeltPool:
             raise ValueError("center_power_fraction must be in [0, 1).")
         if self.center_radius is None:
             self.center_radius = float(self.parameters.beam_radius)
+        # Temperature-dependent properties -> effective constants at this ambient / preheat temperature,
+        # exactly as MeltPool does (Material.resolve). The original stays available as source_material.
+        self.source_material = self.material
+        if self.material.is_temperature_dependent:
+            self.material = self.material.resolve(self.parameters.ambient_temperature)
 
     # ------------------------------------------------------------------ field
     def _mat_dict(self) -> dict:

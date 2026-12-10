@@ -165,3 +165,42 @@ def test_ring_printability_map(mat, tmp_path):
         plt.close(fig)
     with pytest.raises(KeyError):
         rpm.plot_indicator('G_mean')          # needs evaluate(solidification=True)
+
+
+# ---------------------------------------------------------------- temperature-dependent properties
+def _ti64_table():
+    return Material.from_dict({
+        "thermal_conductivity": {"temperature": [298, 1000, 1877], "value": [6.7, 17.5, 28.0]},
+        "specific_heat": {"temperature": [298, 1877], "value": [546, 800]},
+        "density": 4420, "melting_temperature": 1877, "boiling_temperature": 3560, "absorptivity": 0.6,
+    }, name="Ti-6Al-4V (T-dependent)")
+
+
+def test_temperature_dependent_material_is_resolved():
+    mat = _ti64_table()
+    pp = ProcessParameters(laser_power=300.0, scan_speed=1.0, beam_radius=40e-6)
+    ring = RingMeltPool(mat, pp, ring_radius=100e-6)
+    assert ring.source_material is mat
+    assert not ring.material.is_temperature_dependent
+    const = RingMeltPool(mat.resolve(298.0), pp, ring_radius=100e-6)
+    assert ring.width == pytest.approx(const.width, rel=1e-9)
+    assert ring.depth == pytest.approx(const.depth, rel=1e-9)
+
+
+def test_temperature_dependent_zero_radius_matches_meltpool():
+    mat = _ti64_table()
+    pp = ProcessParameters(laser_power=250.0, scan_speed=1.0, beam_radius=50e-6)
+    g, r = MeltPool(mat, pp), RingMeltPool(mat, pp, ring_radius=0.0)
+    for x, y, z in [(-80e-6, 10e-6, -15e-6), (20e-6, 0.0, 0.0)]:
+        ref = et(x, y, z, 250.0, 1.0, 50e-6, _mat_dict(g.material), 298.0)
+        assert float(r.temperature_field(x, y, z)) == pytest.approx(ref, rel=1e-5)
+
+
+def test_preheat_changes_effective_properties_and_pool():
+    mat = _ti64_table()
+    cold = RingMeltPool(mat, ProcessParameters(laser_power=300.0, scan_speed=1.0, beam_radius=40e-6,
+                                               ambient_temperature=298.0), ring_radius=100e-6)
+    hot = RingMeltPool(mat, ProcessParameters(laser_power=300.0, scan_speed=1.0, beam_radius=40e-6,
+                                              ambient_temperature=773.0), ring_radius=100e-6)
+    assert float(hot.material.thermal_conductivity) > float(cold.material.thermal_conductivity)
+    assert hot.width > cold.width
