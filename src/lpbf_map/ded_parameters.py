@@ -19,7 +19,7 @@ from .parameters import ProcessParameters
 Array = Union[float, np.ndarray]
 
 _DED_FIELDS = ('powder_feed_rate', 'powder_spot_radius', 'particle_radius', 'particle_velocity',
-               'interaction_length', 'particle_absorptivity')
+               'interaction_length', 'particle_absorptivity', 'contact_angle')
 
 
 @dataclass
@@ -39,6 +39,9 @@ class DEDProcessParameters(ProcessParameters):
         interaction_length     L    [m]     path the powder travels through the beam before the substrate.
                                             None (default) switches beam attenuation by the powder off.
         particle_absorptivity  A_p  [-]     absorptivity of a flying particle; None → material absorptivity.
+        contact_angle          θ    [deg]   angle at which the liquid bead meets the substrate. Only used by
+                                            DEDMeltPool(bead_width_model='wetting'); one number per alloy /
+                                            substrate pair, measurable on a single cross-section.
     """
     powder_feed_rate: Optional[Array] = None
     powder_spot_radius: Optional[Array] = None
@@ -46,6 +49,7 @@ class DEDProcessParameters(ProcessParameters):
     particle_velocity: Array = 3.0
     interaction_length: Optional[Array] = None
     particle_absorptivity: Optional[Array] = None
+    contact_angle: Optional[Array] = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -65,6 +69,8 @@ class DEDProcessParameters(ProcessParameters):
                 raise ValueError(f"{name.replace('_', ' ').capitalize()} must be strictly positive.")
         if self.interaction_length is not None and np.any(self.interaction_length < 0):
             raise ValueError("Interaction length must be non-negative.")
+        if self.contact_angle is not None and np.any((self.contact_angle <= 0) | (self.contact_angle >= 180)):
+            raise ValueError("Contact angle must lie in (0, 180) degrees.")
         if self.particle_absorptivity is not None and np.any((self.particle_absorptivity < 0) |
                                                              (self.particle_absorptivity > 1)):
             raise ValueError("Particle absorptivity must lie in [0, 1].")

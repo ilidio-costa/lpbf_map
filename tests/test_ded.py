@@ -177,3 +177,38 @@ def test_ded_calibration_recovers_conductivity_scale(ti64):
     assert res.map_estimate['conductivity_scale'] == pytest.approx(1.8, rel=0.1)
     with pytest.raises(ValueError):
         DEDCalibrator(ti64, data, fixed=fixed, parameters=('nonsense',))
+
+
+# ------------------------------------------------------------------ wetting-angle bead model
+def test_bead_width_from_angle_round_trip():
+    from lpbf_map.ded_meltpool import bead_width_from_angle
+    area = 2.0e-6
+    for theta in (30.0, 55.0, 90.0, 120.0):
+        W = bead_width_from_angle(area, theta, 'circular')
+        h, angle = bead_height(area, W, 'circular')
+        assert angle == pytest.approx(theta, rel=1e-6)
+    W = bead_width_from_angle(area, 40.0, 'parabolic')
+    assert bead_height(area, W, 'parabolic')[1] == pytest.approx(40.0, rel=1e-6)
+    with pytest.raises(ValueError):
+        bead_width_from_angle(area, 100.0, 'parabolic')
+
+
+def test_wetting_model_spreads_bead(ti64):
+    iso = DEDMeltPool(ti64, ded(contact_angle=40.0))
+    wet = DEDMeltPool(ti64, ded(contact_angle=40.0), bead_width_model='wetting')
+    assert iso.bead_width == pytest.approx(float(iso.width))
+    assert wet.bead_width > float(wet.width)                       # spread past the fusion line
+    assert wet.wetting_angle == pytest.approx(40.0, rel=1e-3)
+    assert wet.catchment_efficiency >= iso.catchment_efficiency     # wider bead catches more powder
+    # depth only changes through the larger powder-melting sink, so it can only go down
+    assert float(wet.depth) <= float(iso.depth)
+    # a steep contact angle cannot pull the bead inside the fusion width
+    steep = DEDMeltPool(ti64, ded(contact_angle=170.0), bead_width_model='wetting')
+    assert steep.bead_width == pytest.approx(float(steep.width))
+
+
+def test_wetting_model_needs_angle(ti64):
+    with pytest.raises(ValueError, match="contact_angle"):
+        DEDMeltPool(ti64, ded(), bead_width_model='wetting').dimensions
+    with pytest.raises(ValueError):
+        ded(contact_angle=200.0)

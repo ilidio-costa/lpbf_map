@@ -17,6 +17,7 @@ Validation against the literature:
 | Fully specified track, no calibration (Paulus et al. 2023, 3.5 kW, 24 g/min) | width −19 %, height +4 %, dilution 40 % vs 30 % |
 | Ti-6Al-4V 25-track P × v grid, trends with no calibration (rank correlation) | width 0.95, depth 0.96, height 0.85 |
 | Same grid: calibrated on 13 tracks, predicting the other 12 | width 19 %, height 15 %, depth 43 % mean absolute error |
+| Wetting-angle bead model (opt-in), Case A at the measured 55° contact angle | bead width −4 % (was −19 %), height −4 %, dilution unchanged |
 
 **Bottom line.** Without calibration the model predicts height well and width within about 20 % (underpredicted).
 Depth is the weakest output once calibrated (overpredicted by about 30 %). This error pattern is what a
@@ -36,6 +37,7 @@ conduction-only model that ignores the energy going into the clad would produce.
 | 8. Literature review | §4 | done |
 | 9. Validation | `examples/ded_validation/` (data, script, figures, `metrics.json`) | done |
 | 10. Report | this file | done |
+| 11. Wetting-angle bead model | `bead_width_model='wetting'` + `contact_angle`; §5.3 | done |
 
 ## 3. Model
 
@@ -87,6 +89,13 @@ Two choices were made during development, each backed by a test or a measurement
   melt at all. For Ti-6Al-4V at 150 W, 5 mm/s and a = 0.5 mm, the hybrid gives a 0.22 mm depth while
   Eagar-Tsai gives no pool. DED intensities are far below the keyhole threshold, so the hybrid is opt-in
   (`depth_model='hybrid'`).
+- **Bead width can come from wetting instead of the isotherm** (`DEDMeltPool(bead_width_model='wetting')` with
+  `DEDProcessParameters(contact_angle=θ)`). The liquid bead spreads until it meets the substrate at θ:
+  W_bead = max(W_iso, W(A_c, θ)), where for a circular arc W = 2 sinθ · sqrt(A_c / (θ − sinθ cosθ)).
+  Powder that lands on the spread bead is caught, so catchment uses W_bead. `width` stays the substrate
+  fusion width (which is what inter-track bonding depends on), and the bead is reported as `bead_width`.
+  This is the mass-balance / wetting-angle route used in analytical clad-geometry models, chosen because it
+  adds one physically measurable number instead of a fitted conductivity factor.
 - **The material is extended with `latent_heat_fusion`** (optional, J/kg). It is part of the powder-melting energy
   sink. If it is missing, the sink uses sensible heat only.
 
@@ -158,6 +167,27 @@ and that is outside a conduction model. Caveats: one track only, and the powder 
 
 ![Case A](../examples/ded_validation/results/paulus_point.png)
 
+### 5.1b Case A with the wetting-angle bead model
+
+The measured bead (W 5.25 mm, h 1.38 mm) has a circular-arc contact angle of 2·atan(2h/W) = 55.5°.
+
+| Contact angle | Bead width | Fusion width | Height | Depth | Dilution | Catchment |
+| --- | --- | --- | --- | --- | --- | --- |
+| isotherm model | 4.23 mm | 4.23 mm | 1.43 mm | 0.97 mm | 0.40 | 0.89 |
+| 40° | 6.25 mm | 4.09 mm | 1.14 mm | 0.91 mm | 0.44 | 0.99 |
+| 50° | 5.43 mm | 4.12 mm | 1.27 mm | 0.92 mm | 0.42 | 0.98 |
+| **55.5° (measured)** | **5.05 mm (−4 %)** | 4.14 mm | **1.33 mm (−4 %)** | 0.93 mm | 0.41 | 0.96 |
+| 60° | 4.75 mm | 4.16 mm | 1.37 mm | 0.94 mm | 0.41 | 0.94 |
+| ≥ 70° | 4.23 mm | 4.23 mm | 1.43 mm | 0.97 mm | 0.40 | 0.89 |
+
+The width error drops from −19 % to −4 % and dilution does not move (40 → 41 %). That is the signature the
+spreading hypothesis predicted: spreading explains the bead width, and the depth/dilution error has a
+different cause. Caveat on independence: the angle comes from the same track, so what this tests is the
+deposited mass (model 4.70 mm² vs measured 5.09 mm², −8 %) and the circular-arc assumption, not a blind
+width prediction. Any angle in 50–60° gives width within ±10 %.
+
+![Case A wetting sweep](../examples/ded_validation/results/paulus_wetting_sweep.png)
+
 ### 5.2 Case B — Ti-6Al-4V grid (Metals 2021)
 
 **Trends, no calibration.** Placeholder machine settings were used (beam and powder radius 0.5 mm, 3 g/min,
@@ -192,6 +222,17 @@ so with k_eff = 0.13·k, a feed rate of 61 g/min and a 4.4 mm stream radius. The
 flow should *raise* effective k. The extra freedom is absorbing model-form error, so **this variant is rejected**.
 It is reported only as a warning about over-fitting.
 
+**Wetting model on Case B.** With the contact angle fitted as one more parameter (start 60°), the fit drives it
+to 139°. At that angle the bead never spreads past the fusion width, and the held-out errors stay where they
+were (width 19 %, height 15 %, depth 42 %). Two readings, both informative:
+- The measured Ti-6Al-4V beads are taller than their fusion-zone width at slow speeds (h 1.09 mm on a
+  0.97 mm FZ at 200 W, 0.3 m/min). Taken at face value that is a contact angle above 90°, so these small,
+  low-catchment beads did not spread. The contact angle is therefore **not a universal constant**: it depends
+  on the alloy and on the process, and needs one measured cross-section per alloy and process window.
+- The Case B width target is the substrate fusion width, which spreading does not change. Its −20 % bias is
+  therefore *not* explained by bead spreading; a remaining candidate is Marangoni widening of the substrate
+  pool itself (or the unknown beam size).
+
 ![Ti-6Al-4V trends](../examples/ded_validation/results/ti64_trends.png)
 ![Ti-6Al-4V parity](../examples/ded_validation/results/ti64_parity_calibrated.png)
 
@@ -199,8 +240,9 @@ It is reported only as a warning about over-fitting.
 
 - **Height** is the most reliable output (Case A +4 %, Case B 15 %). It is mostly mass balance plus catchment, and
   those are first principles.
-- **Width is underpredicted by about 20 % in both cases**, the same sign on two alloys and two machines. That
-  points to model form: no Marangoni spreading, and the bead wetting beyond the substrate fusion line.
+- **Width is underpredicted by about 20 % in both cases** with the default isotherm bead. In Case A the cause
+  is bead spreading: the wetting-angle model brings the error to −4 % at the measured contact angle. In
+  Case B the measured width is the fusion width, which spreading does not touch, and that bias remains.
 - **Depth/dilution is overpredicted** (Case A +10 pts, Case B +28 %). The model computes the depth on a bare
   surface. In reality the growing clad sits between the beam and the substrate and absorbs part of the energy.
   Case B also reads the paper's undefined "length of FZ" as depth.
@@ -213,8 +255,10 @@ It is reported only as a warning about over-fitting.
 
 1. **Clad shielding of the substrate**: split the absorbed power between the clad and the substrate by area. This
    is the most likely fix for the depth/dilution overprediction and is roughly a day of work.
-2. **A lateral-spreading correction that does not need calibration**, such as an anisotropic effective conductivity
-   from a Marangoni-number scaling, to remove the systematic −20 % width bias.
+2. **A contact-angle estimate that needs no measurement.** For example, the angle at which the spreading front
+   freezes, from the time the pool stays liquid versus a capillary spreading speed. Until then, use one measured
+   cross-section per alloy and process window. If the fusion-width bias persists on better data, try an
+   anisotropic conductivity scaled from the Marangoni number.
 3. **Better data**: ask Maffia et al. (Politecnico di Milano) for the 240-track IN718 data, which include catchment.
    Your friend's own alloy single tracks would be the most useful of all: report spot size, powder-stream size and
    feed rate with every track.
@@ -226,7 +270,8 @@ It is reported only as a warning about over-fitting.
 
 ```
 src/lpbf_map/ded_parameters.py     DEDProcessParameters
-src/lpbf_map/ded_meltpool.py       DEDMeltPool, solve_ded_point, catchment_from_width, bead_height
+src/lpbf_map/ded_meltpool.py       DEDMeltPool, solve_ded_point, catchment_from_width, bead_height,
+                                   bead_width_from_angle
 src/lpbf_map/ded_calibration.py    DEDCalibrator
 src/lpbf_map/ded_plots.py          plot_track_geometry, plot_cross_section
 src/lpbf_map/defects/ded.py        5 DED criteria

@@ -17,8 +17,10 @@ Calibration parameters (any subset):
     conductivity_scale   k_eff = s·k (Marangoni) prior lognormal(0, 0.5)
     powder_spot_scale    effective r_s           prior lognormal(0, 0.3)
     powder_feed_scale    actual / set feed rate  prior lognormal(0, 0.3)
+    contact_angle_scale  bead contact angle      prior lognormal(0, 0.3)   (bead_width_model='wetting')
     depth_scale          multiplies the depth    prior lognormal(0, 0.2)
-Targets: width, depth, height (track height above the substrate), catchment (catchment efficiency).
+Targets: width (substrate fusion width), bead_width, depth, height (track height above the substrate),
+catchment (catchment efficiency).
 """
 from dataclasses import replace, fields
 from typing import Dict, Optional
@@ -32,19 +34,20 @@ from .ded_parameters import DEDProcessParameters
 from .ded_meltpool import DEDMeltPool
 
 _DED_PARAM_FIELDS = {f.name for f in fields(DEDProcessParameters)}
-DED_TARGETS = ('width', 'depth', 'height', 'catchment')
+DED_TARGETS = ('width', 'depth', 'height', 'catchment', 'bead_width')
 
 
 class DEDCalibrator(MeltPoolCalibrator):
     SUPPORTED = ('absorptivity', 'beam_radius_scale', 'conductivity_scale', 'powder_spot_scale', 'powder_feed_scale',
-                 'depth_scale')
+                 'contact_angle_scale', 'depth_scale')
 
     def __init__(self, material, measurements: MeasurementSet, fixed: Optional[Dict[str, float]] = None,
                  parameters=('absorptivity', 'conductivity_scale'), priors=None, relative_noise: float = 0.10,
-                 bead_profile: str = 'circular'):
+                 bead_profile: str = 'circular', bead_width_model: str = 'isotherm'):
         super().__init__(material, measurements, fixed=fixed, parameters=parameters, priors=priors,
                          relative_noise=relative_noise)
         self.bead_profile = bead_profile
+        self.bead_width_model = bead_width_model
         self.targets = [t for t in DED_TARGETS if t in measurements.values]
         if not self.targets:
             raise ValueError(f"Measurements need at least one of {DED_TARGETS}.")
@@ -66,7 +69,10 @@ class DEDCalibrator(MeltPoolCalibrator):
             kw['powder_spot_radius'] = np.asarray(r_s) * theta['powder_spot_scale']
         if 'powder_feed_scale' in theta:
             kw['powder_feed_rate'] = np.asarray(kw['powder_feed_rate']) * theta['powder_feed_scale']
-        return DEDMeltPool(mat, DEDProcessParameters(**kw), bead_profile=self.bead_profile)
+        if 'contact_angle_scale' in theta:
+            kw['contact_angle'] = np.minimum(np.asarray(kw['contact_angle']) * theta['contact_angle_scale'], 179.0)
+        return DEDMeltPool(mat, DEDProcessParameters(**kw), bead_profile=self.bead_profile,
+                           bead_width_model=self.bead_width_model)
 
     def predict_all(self, theta: Dict[str, float], values=None) -> Dict[str, np.ndarray]:
         vals = self.data.values if values is None else values
@@ -77,7 +83,8 @@ class DEDCalibrator(MeltPoolCalibrator):
         return {'width': np.asarray(W, float),
                 'depth': np.asarray(D, float) * theta.get('depth_scale', 1.0),
                 'height': np.broadcast_to(pool.track['track_height'], (n,)).astype(float),
-                'catchment': np.broadcast_to(pool.track['catchment_efficiency'], (n,)).astype(float)}
+                'catchment': np.broadcast_to(pool.track['catchment_efficiency'], (n,)).astype(float),
+                'bead_width': np.broadcast_to(pool.track['bead_width'], (n,)).astype(float)}
 
     def predict(self, theta, values=None):
         pred = self.predict_all(theta, values)

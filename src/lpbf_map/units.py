@@ -30,6 +30,7 @@ PARAMETER_UNITS = {
     'particle_velocity': 'm/s',
     'interaction_length': 'm',
     'latent_heat_fusion': 'J/kg',
+    'contact_angle': 'deg',
 }
 
 def get_parameter_formatting(param_name: str):

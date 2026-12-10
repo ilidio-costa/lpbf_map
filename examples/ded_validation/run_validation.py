@@ -75,6 +75,20 @@ for label, mat_kw, par_kw in [('k = 20', {'k': 20}, {}), ('k = 30', {'k': 30}, {
     sens.append({'case': label, 'width_mm': float(p.width) * 1e3, 'height_mm': p.track_height * 1e3,
                  'dilution': p.dilution, 'catchment': p.catchment_efficiency})
 case_a['sensitivity'] = sens
+# Wetting-angle bead model: bead width from the deposited area and a contact angle.
+# The measured bead (W 5.25, h 1.38 mm) has a circular-arc contact angle of 2·atan(2h/W) = 55.5°; the
+# independent part of the test is the deposited mass (catchment), since the angle comes from the same track.
+theta_meas = float(np.degrees(2 * np.arctan(2 * 1.38 / 5.25)))
+wet = []
+for th in (40.0, 50.0, theta_meas, 60.0, 70.0):
+    p = DEDMeltPool(ss316l(), DEDProcessParameters(**params_A, contact_angle=th), bead_width_model='wetting')
+    wet.append({'contact_angle_deg': th, 'bead_width_mm': p.bead_width * 1e3, 'fusion_width_mm': float(p.width) * 1e3,
+                'height_mm': p.track_height * 1e3, 'depth_mm': float(p.depth) * 1e3, 'dilution': p.dilution,
+                'catchment': p.catchment_efficiency, 'area_mm2': p.track_area * 1e6})
+case_a['wetting_model'] = {'measured_contact_angle_deg': theta_meas, 'measured_area_mm2_circular': None,
+                           'sweep': wet}
+from lpbf_map.ded_meltpool import _circular_segment_area
+case_a['wetting_model']['measured_area_mm2_circular'] = _circular_segment_area(1.38e-3, 5.25e-3) * 1e6
 results['case_A_paulus2023'] = case_a
 
 # ============================================================ Case B: Ti-6Al-4V 25-track grid
@@ -136,6 +150,23 @@ res5 = cal5.fit(start=res.map_estimate)
 pred5 = cal5.predict_all(res5.map_estimate, {'laser_power': P, 'scan_speed': v})
 case_b['calibration_with_k'] = {'map': res5.map_estimate, 'test_metrics': metrics(pred5, test),
                                 'train_metrics': metrics(pred5, train)}
+# Wetting-angle bead model on the same split: the contact angle is fitted as one extra physical number.
+# FZ width in this dataset is the substrate fusion width, which the wetting model leaves to conduction;
+# the bead itself was not measured, so the test is height, depth, fusion width and the fitted angle.
+cal_w = DEDCalibrator(ti64, data, fixed={**nominal, 'contact_angle': 60.0},
+                      parameters=names + ('contact_angle_scale',), relative_noise=0.10,
+                      priors={'absorptivity': (0.4, 0.2), 'beam_radius_scale': (1.0, 0.5),
+                              'powder_spot_scale': (1.0, 1.0), 'powder_feed_scale': (1.0, 1.0),
+                              'contact_angle_scale': (1.0, 0.5)},
+                      bead_width_model='wetting')
+res_w = cal_w.fit(start={**res.map_estimate, 'contact_angle_scale': 1.0})
+pred_w = cal_w.predict_all(res_w.map_estimate, {'laser_power': P, 'scan_speed': v})
+case_b['wetting_model'] = {'map': res_w.map_estimate,
+                           'contact_angle_deg': 60.0 * res_w.map_estimate['contact_angle_scale'],
+                           'test_metrics': metrics(pred_w, test), 'train_metrics': metrics(pred_w, train),
+                           'bead_to_fusion_width_range': [float(np.min(pred_w['bead_width'] / pred_w['width'])),
+                                                          float(np.max(pred_w['bead_width'] / pred_w['width']))],
+                           'catchment_range': [float(np.min(pred_w['catchment'])), float(np.max(pred_w['catchment']))]}
 results['case_B_ti64_metals2021'] = case_b
 
 # ------------------------------------------------------------------------------- figures
@@ -184,6 +215,22 @@ fig.tight_layout()
 fig.savefig(os.path.join(OUT, 'paulus_point.png'), dpi=180)
 
 pool.plot_cross_section(save_path=os.path.join(OUT, 'paulus_cross_section.png'))
+
+fig, ax = plt.subplots(figsize=(6, 3.6))
+th = [w['contact_angle_deg'] for w in wet]
+ax.plot(th, [w['bead_width_mm'] for w in wet], 'o-', color='#4C78A8', label='Bead width, wetting model')
+ax.plot(th, [w['height_mm'] for w in wet], 's-', color='#F58518', label='Height, wetting model')
+ax.axhline(case_a['nominal']['width_mm'], color='#4C78A8', ls=':', lw=1, label='Width, isotherm model')
+ax.axhline(5.25, color='#4C78A8', ls='--', lw=0.8)
+ax.axhline(1.38, color='#F58518', ls='--', lw=0.8)
+ax.axvline(theta_meas, color='0.5', lw=0.8)
+ax.text(theta_meas + 0.5, 2.6, 'measured\nbead angle', fontsize=7, color='0.4')
+ax.set_xlabel('Contact angle (deg)'); ax.set_ylabel('mm')
+ax.set_title('Case A, wetting model (dashed: measured width and height)', fontsize=9)
+ax.legend(frameon=False, fontsize=7, loc='center right')
+ax.spines[['top', 'right']].set_visible(False)
+fig.tight_layout()
+fig.savefig(os.path.join(OUT, 'paulus_wetting_sweep.png'), dpi=180)
 
 with open(os.path.join(OUT, 'metrics.json'), 'w') as f:
     json.dump(results, f, indent=2, default=float)

@@ -75,7 +75,63 @@
         "dilution": 0.385006068969732,
         "catchment": 0.893000158292407
       }
-    ]
+    ],
+    "wetting_model": {
+      "measured_contact_angle_deg": 55.46309225015428,
+      "measured_area_mm2_circular": 5.087302518712061,
+      "sweep": [
+        {
+          "contact_angle_deg": 40.0,
+          "bead_width_mm": 6.251498210519728,
+          "fusion_width_mm": 4.090198692080419,
+          "height_mm": 1.137679634098804,
+          "depth_mm": 0.9096411521897345,
+          "dilution": 0.4443080724241396,
+          "catchment": 0.9924221256951695,
+          "area_mm2": 4.864814341642988
+        },
+        {
+          "contact_angle_deg": 50.0,
+          "bead_width_mm": 5.431292632880653,
+          "fusion_width_mm": 4.116021720037222,
+          "height_mm": 1.2663266741965375,
+          "depth_mm": 0.9211751069833224,
+          "dilution": 0.421108277446281,
+          "catchment": 0.9748777275553686,
+          "area_mm2": 4.778812389977297
+        },
+        {
+          "contact_angle_deg": 55.46309225015428,
+          "bead_width_mm": 5.045774586159059,
+          "fusion_width_mm": 4.136664600657046,
+          "height_mm": 1.326317891218952,
+          "depth_mm": 0.9304388358505106,
+          "dilution": 0.41229026801605806,
+          "catchment": 0.9586383848694016,
+          "area_mm2": 4.699207768967654
+        },
+        {
+          "contact_angle_deg": 60.0,
+          "bead_width_mm": 4.744614953493013,
+          "fusion_width_mm": 4.1627937396682775,
+          "height_mm": 1.369652360300157,
+          "depth_mm": 0.9422282671762777,
+          "dilution": 0.4075592208256791,
+          "catchment": 0.9401777267351578,
+          "area_mm2": 4.608714346740969
+        },
+        {
+          "contact_angle_deg": 70.0,
+          "bead_width_mm": 4.228073745836567,
+          "fusion_width_mm": 4.228073745836567,
+          "height_mm": 1.4296284008769962,
+          "depth_mm": 0.9719955305013155,
+          "dilution": 0.4047242858474846,
+          "catchment": 0.8929624905163948,
+          "area_mm2": 4.3772671103744845
+        }
+      ]
+    }
   },
   "case_B_ti64_metals2021": {
     "rank_correlation_uncalibrated": {
@@ -214,6 +270,58 @@
           "bias_pct": 0.16745615964666172
         }
       }
+    },
+    "wetting_model": {
+      "map": {
+        "absorptivity": 0.6833637611661578,
+        "beam_radius_scale": 0.8392716901890668,
+        "powder_spot_scale": 4.136685572275051,
+        "powder_feed_scale": 6.001748893516948,
+        "contact_angle_scale": 2.3200921345645242
+      },
+      "contact_angle_deg": 139.20552807387145,
+      "test_metrics": {
+        "width": {
+          "MAPE_pct": 19.277878899052027,
+          "RMS_log": 0.26796142968005315,
+          "bias_pct": -20.107150634787786
+        },
+        "depth": {
+          "MAPE_pct": 42.3565593095514,
+          "RMS_log": 0.3904646839007021,
+          "bias_pct": 26.86259143252809
+        },
+        "height": {
+          "MAPE_pct": 14.826865937293812,
+          "RMS_log": 0.17909052889267046,
+          "bias_pct": 4.156229270358414
+        }
+      },
+      "train_metrics": {
+        "width": {
+          "MAPE_pct": 19.655694763824897,
+          "RMS_log": 0.2764892426817483,
+          "bias_pct": -20.56862636970599
+        },
+        "depth": {
+          "MAPE_pct": 38.178100007141644,
+          "RMS_log": 0.34803847298692253,
+          "bias_pct": 28.30218593881888
+        },
+        "height": {
+          "MAPE_pct": 13.749792288101734,
+          "RMS_log": 0.16360341073590803,
+          "bias_pct": 0.9730559472464817
+        }
+      },
+      "bead_to_fusion_width_range": [
+        1.0,
+        1.0
+      ],
+      "catchment_range": [
+        0.02158723104883875,
+        0.24559812266682324
+      ]
     }
   }
 }

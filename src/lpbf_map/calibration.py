@@ -67,6 +67,7 @@ _PRIORS = {
     'conductivity_scale': 'log',     # effective conductivity k_eff = s·k (Marangoni-flow correction)
     'powder_spot_scale': 'log',      # effective powder-stream radius r_s,eff = s·r_s
     'powder_feed_scale': 'log',      # actual / set-point powder feed rate (feeder calibration)
+    'contact_angle_scale': 'log',    # bead contact angle θ_eff = s·θ (bead_width_model='wetting')
 }
 
 
@@ -136,7 +137,7 @@ class MeltPoolCalibrator:
         default = {'absorptivity': (float(np.mean(material.resolve(T0).absorptivity)), 0.15),
                    'beam_radius_scale': (1.0, 0.15), 'depth_scale': (1.0, 0.2),
                    'conductivity_scale': (1.0, 0.5), 'powder_spot_scale': (1.0, 0.3),
-                   'powder_feed_scale': (1.0, 0.3)}
+                   'powder_feed_scale': (1.0, 0.3), 'contact_angle_scale': (1.0, 0.3)}
         self.priors = {k: (priors or {}).get(k, default[k]) for k in self.names}
         self.n_evaluations = 0
 

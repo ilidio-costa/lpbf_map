@@ -45,8 +45,8 @@ _MATERIAL_KEYS = ('density', 'specific_heat', 'thermal_conductivity', 'melting_t
                   'boiling_temperature', 'absorptivity', 'thermal_diffusivity', 'latent_heat_fusion')
 _PARAM_KEYS = ('laser_power', 'scan_speed', 'beam_radius', 'ambient_temperature', 'powder_feed_rate',
                'powder_spot_radius', 'particle_radius', 'particle_velocity', 'interaction_length',
-               'particle_absorptivity')
-_TRACK_FIELDS = ('catchment_efficiency', 'transmitted_fraction', 'effective_power', 'track_area',
+               'particle_absorptivity', 'contact_angle')
+_TRACK_FIELDS = ('bead_width', 'catchment_efficiency', 'transmitted_fraction', 'effective_power', 'track_area',
                  'track_height', 'dilution', 'wetting_angle')
 
 
@@ -79,13 +79,44 @@ def bead_height(area, width, profile: str = 'circular'):
     return h, float(np.degrees(2.0 * np.arctan(2.0 * h / width)))
 
 
+def bead_width_from_angle(area, contact_angle_deg, profile: str = 'circular'):
+    """
+    Width (chord) of a bead of cross-section `area` that meets the substrate at `contact_angle_deg`:
+        circular arc:  A = R²(θ − sinθ cosθ),  W = 2R sinθ   →  W = 2 sinθ · sqrt(A / (θ − sinθ cosθ))
+        parabola:      tanθ = 4h/W, A = 2Wh/3               →  W = sqrt(6A / tanθ)        (θ < 90°)
+    """
+    if area <= 0:
+        return 0.0
+    th = np.radians(contact_angle_deg)
+    if not 0.0 < th < np.pi:
+        raise ValueError("Contact angle must lie in (0, 180) degrees.")
+    if profile == 'parabolic':
+        if th >= np.pi / 2:
+            raise ValueError("A parabolic bead needs a contact angle below 90 degrees.")
+        return float(np.sqrt(6.0 * area / np.tan(th)))
+    return float(2.0 * np.sin(th) * np.sqrt(area / (th - np.sin(th) * np.cos(th))))
+
+
 def solve_ded_point(params: Dict[str, Optional[float]], mat: Dict[str, Optional[float]],
                     max_iter: int = 30, tol: float = 1e-3, relaxation: float = 0.5,
-                    profile: str = 'circular', depth_model: str = 'conduction') -> Dict[str, float]:
+                    profile: str = 'circular', depth_model: str = 'conduction',
+                    bead_width_model: str = 'isotherm') -> Dict[str, float]:
     """
     Solves one DED operating point. `params` / `mat` are dicts of floats (see _PARAM_KEYS, _MATERIAL_KEYS).
     Returns length, width, depth [m] and the track fields of `_TRACK_FIELDS`.
+
+    bead_width_model:
+      'isotherm' — the bead sits on the substrate melt width: W_bead = W_iso (conduction isotherm).
+      'wetting'  — the liquid bead spreads until it meets the substrate at the contact angle θ
+                   (params['contact_angle'], deg): W_bead = max(W_iso, W(A_c, θ)). Powder landing on the
+                   spread bead is caught, so catchment uses W_bead. Depth and the fusion width W_iso are
+                   still the conduction solution.
     """
+    if bead_width_model not in ('isotherm', 'wetting'):
+        raise ValueError("bead_width_model must be 'isotherm' or 'wetting'.")
+    theta = params.get('contact_angle')
+    if bead_width_model == 'wetting' and theta is None:
+        raise ValueError("bead_width_model='wetting' needs DEDProcessParameters.contact_angle [deg].")
     P, v, a, T0 = params['laser_power'], params['scan_speed'], params['beam_radius'], params['ambient_temperature']
     mdot, r_s = params['powder_feed_rate'], params['powder_spot_radius']
     A = mat['absorptivity']
@@ -110,18 +141,26 @@ def solve_ded_point(params: Dict[str, Optional[float]], mat: Dict[str, Optional[
                                                                  resolution=100)
         return (0.0, 0.0) if (W == 0.0 or L == 0.0) else (float(L), float(W))
 
-    # Start from the pool without the melting sink: an upper bound on W and therefore on η.
+    def bead_width(eta, W_iso):
+        if bead_width_model == 'isotherm' or W_iso <= 0.0:
+            return W_iso
+        return max(W_iso, bead_width_from_angle(eta * mdot / (rho * v), theta, profile))
+
+    # Start from the pool without the melting sink: an upper bound on W_iso.
     eta = float(catchment_from_width(surface(p_eff_of(0.0))[1], r_s)) if mdot > 0 else 0.0
     p_eff = p_eff_of(eta)
     L, W = surface(p_eff)
+    W_bead = bead_width(eta, W)
     for _ in range(max_iter):
-        eta_new = float(catchment_from_width(W, r_s)) if mdot > 0 else 0.0
+        eta_new = float(catchment_from_width(W_bead, r_s)) if mdot > 0 else 0.0
         if abs(eta_new - eta) < tol:
             eta = eta_new
             break
         eta = (1.0 - relaxation) * eta + relaxation * eta_new
         p_eff = p_eff_of(eta)
         L, W = surface(p_eff)
+        W_bead = bead_width(eta, W)
+    W_bead = bead_width(eta, W)
     if W <= 0.0:
         eta, D = 0.0, 0.0
     else:
@@ -133,10 +172,12 @@ def solve_ded_point(params: Dict[str, Optional[float]], mat: Dict[str, Optional[
         else:
             raise ValueError("depth_model must be 'conduction' or 'hybrid'.")
 
+    if W <= 0.0:
+        W_bead = 0.0
     area = eta * mdot / (rho * v)
-    height, angle = bead_height(area, W, profile)
+    height, angle = bead_height(area, W_bead, profile)
     dilution = D / (D + height) if (D + height) > 0 else float('nan')
-    return {'length': L, 'width': W, 'depth': D, 'catchment_efficiency': eta,
+    return {'length': L, 'width': W, 'depth': D, 'bead_width': W_bead, 'catchment_efficiency': eta,
             'transmitted_fraction': transmitted, 'effective_power': p_eff, 'track_area': area,
             'track_height': height, 'dilution': dilution, 'wetting_angle': angle}
 
@@ -160,9 +201,13 @@ class DEDMeltPool(MeltPool):
                   the L-PBF MeltPool). DED intensities are far below the keyhole threshold, and at DED scan
                   speeds the Gladush-Smurov log term (α/v ≫ a) predicts melting even where the conduction
                   solution has none, so the hybrid is opt-in only.
+    bead_width_model: 'isotherm' (default; bead width = substrate melt width) or 'wetting' (the bead spreads to
+                  the contact angle given in DEDProcessParameters.contact_angle; `bead_width` ≥ `width`).
+                  `width` is always the substrate fusion width, which is what inter-track bonding depends on.
     """
     bead_profile: str = 'circular'
     depth_model: str = 'conduction'
+    bead_width_model: str = 'isotherm'
 
     def __post_init__(self):
         if not isinstance(self.parameters, DEDProcessParameters):
@@ -188,7 +233,7 @@ class DEDMeltPool(MeltPool):
         indices = [None] if len(shape) == 0 else list(np.ndindex(shape))
         for idx in indices:
             res = solve_ded_point(*self._point_inputs(idx, shape), profile=self.bead_profile,
-                                  depth_model=self.depth_model)
+                                  depth_model=self.depth_model, bead_width_model=self.bead_width_model)
             for k, val in res.items():
                 if idx is None:
                     out[k] = np.array(val)
@@ -225,6 +270,11 @@ class DEDMeltPool(MeltPool):
     @property
     def effective_power(self):
         return self._field('effective_power')
+
+    @property
+    def bead_width(self):
+        """ Width of the deposited bead [m]; equals `width` unless bead_width_model='wetting'. """
+        return self._field('bead_width')
 
     @property
     def track_area(self):
