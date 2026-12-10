@@ -141,7 +141,7 @@ rpm = RingPrintabilityMap(material, ring_radius=150e-6, laser_power=np.linspace(
 rpm.plot_map(); rpm.plot_indicator('depth')
 ```
 
-The keyhole thresholds are borrowed from Gaussian-beam studies and are not calibrated for ring beams, so the keyhole region reads as vapour-recoil risk. See [`examples/14_Ring_Heat_Source.ipynb`](examples/14_Ring_Heat_Source.ipynb) and the comparison with a Gaussian beam in [`examples/15_Gaussian_vs_Ring.ipynb`](examples/15_Gaussian_vs_Ring.ipynb).
+The keyhole thresholds are borrowed from Gaussian-beam studies and are not calibrated for ring beams, so the keyhole region reads as vapour-recoil risk. See [`examples/14_Ring_Heat_Source.ipynb`](examples/14_Ring_Heat_Source.ipynb) and the comparison with a Gaussian beam in [`examples/15_Gaussian_vs_Ring.ipynb`](examples/15_Gaussian_vs_Ring.ipynb), and a comparison with three published ring-beam studies (Ti-6Al-4V, IN718, 316L) in [`examples/16_Ring_Literature_Validation.ipynb`](examples/16_Ring_Literature_Validation.ipynb).
 
 ### `ThermalHistory` — Heat Accumulation
 Superposes closed-form sources for earlier tracks, earlier layers (with a cooled baseplate) and rescans to give the effective preheat of the current track. `apply()` returns `ProcessParameters` with that preheat as `ambient_temperature`, so every other object uses it unchanged.
