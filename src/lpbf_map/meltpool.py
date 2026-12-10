@@ -326,9 +326,13 @@ class MeltPool:
     
     def __post_init__(self):
         """
-        Validates inputs but defers any dimension calculation.
+        Resolves temperature-dependent material properties to effective constants for this
+        grid's ambient / preheat temperature (Material.resolve); defers any dimension calculation.
+        The original material stays available as `source_material`.
         """
-        pass
+        self.source_material = self.material
+        if self.material.is_temperature_dependent:
+            self.material = self.material.resolve(self.parameters.ambient_temperature)
 
     @property
     def shape(self) -> tuple:

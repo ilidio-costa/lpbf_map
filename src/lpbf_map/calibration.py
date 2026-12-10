@@ -127,7 +127,8 @@ class MeltPoolCalibrator:
         self.names = list(parameters)
         self.relative_noise = float(relative_noise)
         self.strategy = strategy
-        default = {'absorptivity': (float(np.mean(material.absorptivity)), 0.15),
+        T0 = self.fixed.get('ambient_temperature', 298.15)
+        default = {'absorptivity': (float(np.mean(material.resolve(T0).absorptivity)), 0.15),
                    'beam_radius_scale': (1.0, 0.15), 'depth_scale': (1.0, 0.2)}
         self.priors = {k: (priors or {}).get(k, default[k]) for k in self.names}
         self.n_evaluations = 0

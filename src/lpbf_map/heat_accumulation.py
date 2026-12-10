@@ -96,7 +96,8 @@ class ThermalHistory:
 
     # ------------------------------------------------------------------ inputs
     def _inputs(self):
-        p, m, s = self.parameters, self.material, self.strategy
+        p, s = self.parameters, self.strategy
+        m = self.material.resolve(p.ambient_temperature)        # constants for temperature tables
         if p.hatch_spacing is None:
             raise ValueError("ThermalHistory needs ProcessParameters.hatch_spacing.")
         if s.interlayer_time is not None and s.layers_before > 0 and p.layer_thickness is None:
