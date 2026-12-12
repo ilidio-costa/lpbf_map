@@ -185,7 +185,9 @@ class RingMeltPool:
     center_power_fraction: float = 0.0
     center_radius: Optional[float] = None
 
+    solidification_resolution: int = 40
     _cached_dimensions: Optional[RingDimensions] = field(default=None, repr=False)
+    _solidification_summary: Optional[dict] = field(default=None, repr=False)
 
     def __post_init__(self):
         if self.parameters.shape != ():
@@ -430,10 +432,10 @@ class RingMeltPool:
         return out
 
     # ---------------------------------------------------------- solidification
-    # Same quantities and container as solidification.py (G, R = v·dTx/|grad T|, G·R, G/R, growth direction),
-    # evaluated where each point of the section finally re-solidifies: the trailing-most T = T_m crossing.
-    # A point under the ring centreline can melt, freeze and remelt as the leading and trailing arcs pass;
-    # only the last freezing is kept, since that sets the final microstructure.
+    # Same functions, dict and property names as MeltPool (solidification.py): G, R = v·dTx/|grad T|, G·R, G/R
+    # and growth direction where each point of the section last re-solidifies. A point under the ring
+    # centreline can melt, freeze and remelt as the leading and trailing arcs pass; only the last freezing is
+    # kept, since that sets the final microstructure. Values are computed on first use and cached.
     is_vectorized = False
     shape = ()
 
@@ -445,93 +447,84 @@ class RingMeltPool:
                 return float(np.asarray(val))
         return None
 
-    def _temperature_gradient(self, x, y, z):
-        h = 1e-3 * float(self.parameters.beam_radius)
+    def _field(self, x, y, z, with_gradient=False):
+        """Temperature field as solidification.py expects it; the gradient by central differences."""
         f = self.temperature_field
-        dTx = (f(x + h, y, z) - f(x - h, y, z)) / (2 * h)
-        dTy = (f(x, y + h, z) - f(x, y - h, z)) / (2 * h)
-        dTz = (f(x, y, z + h) - f(x, y, z - h)) / (2 * h)
-        return dTx, dTy, dTz
+        T = f(x, y, z)
+        if not with_gradient:
+            return T
+        h = 1e-3 * float(self.parameters.beam_radius)
+        return (T, (f(x + h, y, z) - f(x - h, y, z)) / (2 * h), (f(x, y + h, z) - f(x, y - h, z)) / (2 * h),
+                (f(x, y, z + h) - f(x, y, z - h)) / (2 * h))
 
-    def _final_freezing_front(self, y, z, n_x=160, n_bisect=40):
-        """For each (y, z): melted?, peak T, x of the last T = T_m crossing, and grad T there."""
-        dims = self.dimensions
-        Tm = float(self.material.melting_temperature)
-        y = np.asarray(y, float); z = np.asarray(z, float)
-        shape = y.shape
-        yf, zf = y.ravel(), z.ravel()
-        x_grid = np.linspace(dims.x_tail - 0.05 * dims.length, dims.x_front, n_x)
-        T = self.temperature_field(x_grid[None, :], yf[:, None], zf[:, None])
-        T_peak = T.max(axis=1)
-        melted = T_peak >= Tm
-        j = np.argmax(T >= Tm, axis=1)              # first (trailing-most) melted node
-        j = np.clip(j, 1, n_x - 1)
-        lo, hi = x_grid[j - 1].copy(), x_grid[j].copy()   # T(lo) < Tm <= T(hi)
-        m = melted
-        for _ in range(n_bisect):
-            mid = 0.5 * (lo[m] + hi[m])
-            hot = self.temperature_field(mid, yf[m], zf[m]) >= Tm
-            hi_m, lo_m = hi[m], lo[m]
-            hi_m[hot] = mid[hot]; lo_m[~hot] = mid[~hot]
-            hi[m], lo[m] = hi_m, lo_m
-        x_front = np.full(yf.size, np.nan)
-        x_front[m] = 0.5 * (lo[m] + hi[m])
-        g = [np.full(yf.size, np.nan) for _ in range(3)]
-        if m.any():
-            for arr, val in zip(g, self._temperature_gradient(x_front[m], yf[m], zf[m])):
-                arr[m] = val
-        r = lambda a: a.reshape(shape)
-        return r(melted), r(T_peak), r(x_front), r(g[0]), r(g[1]), r(g[2])
-
-    def solidification_front(self, view: str = 'transverse', idx=None, resolution: int = 60):
+    def solidification_front(self, view: str = 'transverse', idx=None, resolution: int = 60) -> dict:
         """
-        Solidification field (SolidificationField, as for MeltPool) of the ring track.
+        Solidification conditions of the ring track as a dict (same keys as MeltPool.solidification_front).
         view='transverse' → y–z section; view='longitudinal' → depth profile at y = 0 (the centre valley).
         """
-        from .solidification import SolidificationField, micro_constants, _derive
+        from .solidification import micro_constants, solidification_front
         dims = self.dimensions
         if dims.length <= 0.0:
             raise ValueError("No melt pool forms at these conditions.")
-        v = float(self.parameters.scan_speed)
-        consts = micro_constants(self, None)
-        Tm = float(self.material.melting_temperature)
-        if view == 'transverse':
-            y_axis = np.linspace(0.0, 0.5 * dims.width * 1.04, resolution // 2 + 1)
-            z_axis = np.linspace(-dims.depth * 1.04, 0.0, resolution)
-            Y, Z = np.meshgrid(y_axis, z_axis)
-            melted, T_peak, x_front, dTx, dTy, dTz = self._final_freezing_front(Y, Z)
+        return solidification_front(self._field, float(self.parameters.scan_speed),
+                                    float(self.material.melting_temperature), micro_constants(self),
+                                    x_tail=dims.x_tail, x_head=dims.x_front, width=dims.width, depth=dims.depth,
+                                    centreline_depth=dims.center_depth, view=view, resolution=resolution)
 
-            def mirror(a, sign=1.0):
-                return np.concatenate([sign * a[:, :0:-1], a], axis=1)
-            Y, Z = mirror(Y, -1.0), mirror(Z)
-            melted, x_front, T_peak = mirror(melted.astype(float)).astype(bool), mirror(x_front), mirror(T_peak)
-            dTx, dTy, dTz = mirror(dTx), mirror(dTy, -1.0), mirror(dTz)
-        elif view == 'longitudinal':
-            if dims.center_depth <= 0.0:
-                raise ValueError("The centreline (y = 0) does not melt: no longitudinal section to show.")
-            Z = np.sort(-dims.center_depth * 0.5 * (1 + np.cos(np.linspace(0.02, 1.0, resolution) * np.pi)))
-            Y = np.zeros_like(Z)
-            melted, T_peak, x_front, dTx, dTy, dTz = self._final_freezing_front(Y, Z)
-        else:
-            raise ValueError("view must be 'transverse' or 'longitudinal'.")
-        G, R, cooling, direction, phi, spacing = _derive(v, dTx, dTy, dTz, consts)
-        return SolidificationField(view, Y, Z, melted, x_front, G, R, cooling, direction, phi, spacing,
-                                   peak_temperature=T_peak, melting_temperature=Tm,
-                                   meltpool_width=dims.width, meltpool_depth=dims.depth)
+    @property
+    def solidification_summary(self) -> dict:
+        """
+        Statistics over the melted transverse section (G_mean, G_max, R_mean, cooling_rate_mean, ...; NaN if
+        nothing melts). The section rather than the centreline is used because the ring centreline can stay solid.
+        """
+        if self._solidification_summary is None:
+            from .solidification import SUMMARY_KEYS, front_statistics
+            if self.dimensions.length <= 0.0:
+                self._solidification_summary = {k: float('nan') for k in SUMMARY_KEYS}
+            else:
+                self._solidification_summary = front_statistics(
+                    self.solidification_front('transverse', resolution=self.solidification_resolution))
+        return self._solidification_summary
 
-    def solidification_summary(self, resolution: int = 40) -> dict:
-        """Means and maxima of G, R, G·R and G/R over the melted transverse section (NaN if no melt)."""
-        keys = ('G_mean', 'G_max', 'R_mean', 'cooling_rate_mean', 'cooling_rate_max', 'morphology_factor_mean')
-        if self.dimensions.length <= 0.0:
-            return {k: float('nan') for k in keys}
-        f = self.solidification_front('transverse', resolution=resolution)
-        ok = f.melted & np.isfinite(f.temperature_gradient)
-        G, R, C = f.temperature_gradient[ok], f.solidification_rate[ok], f.cooling_rate[ok]
-        with np.errstate(divide='ignore', invalid='ignore'):
-            GR = np.where(R > 0, G / R, np.nan)
-        return {'G_mean': float(np.mean(G)), 'G_max': float(np.max(G)), 'R_mean': float(np.mean(R)),
-                'cooling_rate_mean': float(np.mean(C)), 'cooling_rate_max': float(np.max(C)),
-                'morphology_factor_mean': float(np.nanmean(GR))}
+    @property
+    def temperature_gradient(self) -> float:
+        """Mean temperature gradient G on the solidification front [K/m]."""
+        return self.solidification_summary['G_mean']
+
+    @property
+    def max_temperature_gradient(self) -> float:
+        """Maximum G on the front [K/m]."""
+        return self.solidification_summary['G_max']
+
+    @property
+    def solidification_rate(self) -> float:
+        """Mean solidification rate R on the front [m/s]."""
+        return self.solidification_summary['R_mean']
+
+    @property
+    def cooling_rate(self) -> float:
+        """Mean cooling rate G·R on the front [K/s]."""
+        return self.solidification_summary['cooling_rate_mean']
+
+    @property
+    def max_cooling_rate(self) -> float:
+        """Maximum cooling rate on the front [K/s]."""
+        return self.solidification_summary['cooling_rate_max']
+
+    @property
+    def morphology_factor(self) -> float:
+        """Mean G/R on the front [K·s/m²]."""
+        return self.solidification_summary['morphology_factor_mean']
+
+    @property
+    def equiaxed_fraction(self) -> float:
+        """Mean Hunt/Gäumann equiaxed fraction (NaN without the Material's CET constants) [-]."""
+        return self.solidification_summary['equiaxed_fraction_mean']
+
+    @property
+    def cell_spacing(self) -> float:
+        """Mean cell / dendrite spacing (NaN without the Material's spacing law) [m]."""
+        return self.solidification_summary['spacing_mean']
 
     def plot_solidification_fields(self, resolution: int = 60, save_path: Optional[str] = None):
         """Contour maps of G, R, cooling rate and G/R over the transverse section."""

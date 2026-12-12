@@ -462,8 +462,16 @@ class MeltPool:
     def solidification_summary(self) -> dict:
         """ Dict of grid-shaped centreline statistics (G_mean, G_max, R_mean, cooling_rate_mean, ...). """
         if self._solidification_summary is None:
-            from .solidification import solidification_summary
-            self._solidification_summary = solidification_summary(self)
+            from .solidification import SUMMARY_KEYS, front_statistics
+            out = {k: np.full(self.shape, np.nan) for k in SUMMARY_KEYS}
+            for idx in (list(np.ndindex(self.shape)) if self.is_vectorized else [None]):
+                try:
+                    stats = front_statistics(self.solidification_front('longitudinal', idx, resolution=30))
+                except ValueError:          # no melt pool at this point
+                    continue
+                for k, val in stats.items():
+                    out[k][idx if idx is not None else ()] = val
+            self._solidification_summary = out
         return self._solidification_summary
 
     def _scalar_or_array(self, key: str):
@@ -510,17 +518,27 @@ class MeltPool:
         """ Mean cell / dendrite spacing from the Material's spacing law (NaN without it) [m]. """
         return self._scalar_or_array('spacing_mean')
 
-    def solidification_front(self, view: str = 'transverse', idx: Optional[tuple] = None, resolution: int = 60):
+    def solidification_front(self, view: str = 'transverse', idx: Optional[tuple] = None,
+                             resolution: int = 60) -> dict:
         """
-        Full solidification field (G, R, cooling rate, growth direction, ...) at one grid point.
-        view='transverse' → y–z cross-section; view='longitudinal' → depth profile on the centreline.
+        Solidification conditions (G, R, cooling rate, growth direction, ...) at one grid point, as a dict
+        (keys listed in solidification.py). view='transverse' → y–z cross-section;
+        view='longitudinal' → depth profile on the centreline.
         """
-        from .solidification import transverse_field, centreline_field
-        if view == 'transverse':
-            return transverse_field(self, idx, resolution)
-        if view == 'longitudinal':
-            return centreline_field(self, idx, resolution)
-        raise ValueError("view must be 'transverse' or 'longitudinal'.")
+        from .solidification import gaussian_field, micro_constants, solidification_front
+        if self.is_vectorized and idx is None:
+            raise ValueError("MeltPool is vectorised: pass idx=(i, j, ...) to select a grid point.")
+        idx = idx if self.is_vectorized else None
+        mat = {prop: self.get_property(prop, idx) for prop in
+               ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature',
+                'boiling_temperature', 'absorptivity', 'thermal_diffusivity']}
+        P, v, r, T0 = (self.get_property(k, idx) for k in
+                       ('laser_power', 'scan_speed', 'beam_radius', 'ambient_temperature'))
+        length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
+            P, v, r, mat, ambient_temperature=T0, resolution=250)
+        return solidification_front(gaussian_field(P, v, r, mat, T0), v, mat['melting_temperature'],
+                                    micro_constants(self, idx), x_tail=x_tail, x_head=x_head,
+                                    width=width, depth=depth, view=view, resolution=resolution)
 
     def plot_solidification_fields(self, idx: Optional[tuple] = None, resolution: int = 60,
                                    save_path: Optional[str] = None):

@@ -133,19 +133,22 @@ def test_solidification_matches_gaussian_at_zero_radius(mat):
     pp = ProcessParameters(laser_power=250.0, scan_speed=1.0, beam_radius=50e-6)
     fg = MeltPool(mat, pp).solidification_front('transverse', resolution=30)
     fr = RingMeltPool(mat, pp, ring_radius=0.0).solidification_front('transverse', resolution=30)
-    m = fg.melted & fr.melted
+    m = fg['melted'] & fr['melted']
     assert m.sum() > 50
     for k in ('temperature_gradient', 'solidification_rate', 'cooling_rate'):
-        a, b = getattr(fg, k)[m], getattr(fr, k)[m]
+        a, b = fg[k][m], fr[k][m]
         assert np.nanmedian(np.abs(a - b) / np.abs(a)) < 1e-2
 
 
 def test_ring_solidification_plots(mat, tmp_path):
     import matplotlib.pyplot as plt
     pp = ProcessParameters(laser_power=300.0, scan_speed=1.0, beam_radius=40e-6)
-    ring = RingMeltPool(mat, pp, ring_radius=100e-6)
-    s = ring.solidification_summary(resolution=20)
+    ring = RingMeltPool(mat, pp, ring_radius=100e-6, solidification_resolution=20)
+    s = ring.solidification_summary
     assert s['G_mean'] > 0 and 0 < s['R_mean'] <= 1.0
+    assert ring.cooling_rate == s['cooling_rate_mean'] and ring.temperature_gradient == s['G_mean']
+    front = ring.solidification_front('transverse', resolution=20)
+    assert isinstance(front, dict) and front['melted'].any()
     for fn in (ring.plot_solidification_fields, ring.plot_gr_map):
         fig, _ = fn(resolution=24, save_path=str(tmp_path / "s.png"))
         plt.close(fig)
@@ -163,8 +166,12 @@ def test_ring_printability_map(mat, tmp_path):
     assert rpm.defect_map[2, 0] == 3          # 700 W, 0.3 m/s: keyhole proxy
     for fig, _ in (rpm.plot_map(), rpm.plot_individual_defects(), rpm.plot_indicator('depth')):
         plt.close(fig)
+    assert 'G_mean' not in rpm.results        # solidification is lazy
+    fig, _ = rpm.plot_indicator('cooling_rate_mean')
+    plt.close(fig)
+    assert rpm.results_for('G_mean').shape == (3, 3)
     with pytest.raises(KeyError):
-        rpm.plot_indicator('G_mean')          # needs evaluate(solidification=True)
+        rpm.plot_indicator('not_a_quantity')
 
 
 # ---------------------------------------------------------------- temperature-dependent properties

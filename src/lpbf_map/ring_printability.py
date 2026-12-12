@@ -19,14 +19,19 @@ DEFECT_LABELS = {0: "Safe", 1: "Balling", 2: "LackOfFusion", 3: "Keyhole (proxy)
 
 _INDICATOR_KEYS = ('lof_ratio', 'balling_ratio', 'flank_aspect_ratio', 'vapour_depth_ratio')
 _DIM_KEYS = ('length', 'width', 'depth', 'center_depth', 'gap_width')
-_SOLID_KEYS = ('G_mean', 'R_mean', 'cooling_rate_mean', 'morphology_factor_mean')
+_SOLID_KEYS = ('G_mean', 'G_max', 'R_mean', 'cooling_rate_mean', 'cooling_rate_max', 'morphology_factor_mean',
+               'equiaxed_fraction_mean', 'spacing_mean')
 
 
-def _evaluate_point(material, ring_radius, center_power_fraction, P, v, a, h, t, T0, indicator_kwargs,
-                    solidification, solid_resolution):
-    pool = RingMeltPool(material, ProcessParameters(laser_power=P, scan_speed=v, beam_radius=a,
+def _make_pool(material, ring_radius, center_power_fraction, P, v, a, h, t, T0, solid_resolution=40):
+    return RingMeltPool(material, ProcessParameters(laser_power=P, scan_speed=v, beam_radius=a,
                                                     hatch_spacing=h, layer_thickness=t, ambient_temperature=T0),
-                        ring_radius=ring_radius, center_power_fraction=center_power_fraction)
+                        ring_radius=ring_radius, center_power_fraction=center_power_fraction,
+                        solidification_resolution=solid_resolution)
+
+
+def _evaluate_point(material, ring_radius, center_power_fraction, P, v, a, h, t, T0, indicator_kwargs):
+    pool = _make_pool(material, ring_radius, center_power_fraction, P, v, a, h, t, T0)
     d = pool.dimensions
     ind = pool.defect_indicators(**indicator_kwargs)
     out = {k: getattr(d, k) for k in _DIM_KEYS}
@@ -34,9 +39,20 @@ def _evaluate_point(material, ring_radius, center_power_fraction, P, v, a, h, t,
     out['keyhole'] = bool(ind['keyhole'])
     out['lack_of_fusion'] = bool(ind['lack_of_fusion']) if ind['lack_of_fusion'] is not None else False
     out['balling'] = bool(ind['balling'])
-    if solidification:
-        out.update(pool.solidification_summary(resolution=solid_resolution))
     return out
+
+
+def _solidification_point(material, ring_radius, center_power_fraction, P, v, a, h, t, T0, solid_resolution):
+    return _make_pool(material, ring_radius, center_power_fraction, P, v, a, h, t, T0,
+                      solid_resolution).solidification_summary
+
+
+def _parallel(func, jobs, n_jobs):
+    try:
+        from joblib import Parallel, delayed
+        return Parallel(n_jobs=n_jobs)(delayed(func)(*j) for j in jobs)
+    except ImportError:
+        return [func(*j) for j in jobs]
 
 
 class RingPrintabilityMap:
@@ -48,6 +64,11 @@ class RingPrintabilityMap:
                                   hatch_spacing=120e-6, layer_thickness=40e-6)
         rpm.evaluate()                      # parallel over grid points (joblib if installed)
         rpm.plot_map(); rpm.plot_individual_defects(); rpm.plot_indicator('flank_aspect_ratio')
+        rpm.plot_indicator('cooling_rate_mean')   # solidification is computed on first request, then cached
+
+    evaluate() computes dimensions and defect indicators. Solidification quantities (G, R, cooling rate,
+    G/R, ...; the keys of RingMeltPool.solidification_summary) are computed the first time one is asked
+    for, through plot_indicator or results_for, using the n_jobs of the last evaluate().
 
     Defect priority on overlap follows DefectSuite: the lowest id wins (balling > lack of fusion > keyhole).
     """
@@ -55,7 +76,7 @@ class RingPrintabilityMap:
     def __init__(self, material: Material, ring_radius: float, laser_power: Sequence[float],
                  scan_speed: Sequence[float], beam_radius: float, hatch_spacing: Optional[float] = None,
                  layer_thickness: Optional[float] = None, center_power_fraction: float = 0.0,
-                 ambient_temperature: float = 298.0, **indicator_kwargs):
+                 ambient_temperature: float = 298.0, solidification_resolution: int = 30, **indicator_kwargs):
         self.material = material
         self.ring_radius = float(ring_radius)
         self.laser_power = np.asarray(laser_power, float)
@@ -65,6 +86,8 @@ class RingPrintabilityMap:
         self.layer_thickness = layer_thickness
         self.center_power_fraction = float(center_power_fraction)
         self.ambient_temperature = float(ambient_temperature)
+        self.solidification_resolution = int(solidification_resolution)
+        self._n_jobs = -1
         self.indicator_kwargs = indicator_kwargs
         self.results: dict = {}
         self.defect_map: Optional[np.ndarray] = None
@@ -77,20 +100,21 @@ class RingPrintabilityMap:
         """(speed_grid, power_grid), shaped (n_power, n_speed): rows are powers, columns speeds."""
         return np.meshgrid(self.scan_speed, self.laser_power)
 
-    def evaluate(self, n_jobs: int = -1, solidification: bool = False, solid_resolution: int = 30):
-        """Evaluates every grid point. solidification=True also stores G, R, cooling rate and G/R means (slower)."""
-        pts = [(P, v) for P in self.laser_power for v in self.scan_speed]
-        args = (self.material, self.ring_radius, self.center_power_fraction)
-        tail = (self.beam_radius, self.hatch_spacing, self.layer_thickness, self.ambient_temperature,
-                self.indicator_kwargs, solidification, solid_resolution)
-        try:
-            from joblib import Parallel, delayed
-            rows = Parallel(n_jobs=n_jobs)(delayed(_evaluate_point)(*args, P, v, *tail) for P, v in pts)
-        except ImportError:
-            rows = [_evaluate_point(*args, P, v, *tail) for P, v in pts]
-        shape = (self.laser_power.size, self.scan_speed.size)
-        self.results = {k: np.array([r[k] for r in rows]).reshape(shape) for k in rows[0]}
-        dm = np.zeros(shape, dtype=int)          # lowest id wins, as in DefectSuite
+    def _jobs(self, tail):
+        head = (self.material, self.ring_radius, self.center_power_fraction)
+        common = (self.beam_radius, self.hatch_spacing, self.layer_thickness, self.ambient_temperature)
+        return [(*head, P, v, *common, *tail) for P in self.laser_power for v in self.scan_speed]
+
+    @property
+    def _shape(self):
+        return (self.laser_power.size, self.scan_speed.size)
+
+    def evaluate(self, n_jobs: int = -1):
+        """Evaluates dimensions and defect indicators at every grid point (parallel with joblib if installed)."""
+        self._n_jobs = n_jobs
+        rows = _parallel(_evaluate_point, self._jobs((self.indicator_kwargs,)), n_jobs)
+        self.results = {k: np.array([r[k] for r in rows]).reshape(self._shape) for k in rows[0]}
+        dm = np.zeros(self._shape, dtype=int)          # lowest id wins, as in DefectSuite
         dm[self.results['keyhole']] = 3
         if 2 in self.defect_labels:
             dm[self.results['lack_of_fusion']] = 2
@@ -98,11 +122,25 @@ class RingPrintabilityMap:
         self.defect_map = dm
         return self
 
+    def _compute_solidification(self):
+        rows = _parallel(_solidification_point, self._jobs((self.solidification_resolution,)), self._n_jobs)
+        for k in _SOLID_KEYS:
+            self.results[k] = np.array([r[k] for r in rows], float).reshape(self._shape)
+
+    def results_for(self, key: str) -> np.ndarray:
+        """Grid of one stored quantity (rows powers, columns speeds); solidification keys computed on first use."""
+        self._require(key)
+        return self.results[key]
+
     def _require(self, key=None):
         if self.defect_map is None:
             raise RuntimeError("Call evaluate() first.")
-        if key is not None and key not in self.results:
-            raise KeyError(f"'{key}' not computed (solidification quantities need evaluate(solidification=True)).")
+        if key is None or key in self.results:
+            return
+        if key in _SOLID_KEYS:
+            self._compute_solidification()
+            return
+        raise KeyError(f"Unknown quantity '{key}'. Available: {sorted(set(self.results) | set(_SOLID_KEYS))}.")
 
     def _title(self):
         t = f"{self.material.name} ring beam: R = {self.ring_radius * 1e6:.0f} µm, a = {self.beam_radius * 1e6:.0f} µm"
@@ -132,18 +170,20 @@ class RingPrintabilityMap:
     def plot_indicator(self, key: str, threshold: Optional[float] = None, save_path: Optional[str] = None):
         """
         Contour map of one stored quantity: an indicator (lof_ratio, balling_ratio, flank_aspect_ratio,
-        vapour_depth_ratio), a dimension (length, width, depth, center_depth, gap_width; shown in µm) or,
-        after evaluate(solidification=True), G_mean, R_mean, cooling_rate_mean, morphology_factor_mean.
+        vapour_depth_ratio), a dimension (length, width, depth, center_depth, gap_width; shown in µm) or a
+        solidification quantity (G_mean, G_max, R_mean, cooling_rate_mean, cooling_rate_max,
+        morphology_factor_mean, ...), computed on first request.
         """
         from .printability_plots import plot_value_map
         self._require(key)
         V, P = self.grids
-        vals = self.results[key]
+        vals = self.results_for(key)
         unit = ''
         if key in _DIM_KEYS:
             vals, unit = vals * 1e6, 'µm'
             threshold = None if threshold is None else threshold * 1e6
-        units = {'G_mean': 'K/m', 'R_mean': 'm/s', 'cooling_rate_mean': 'K/s', 'morphology_factor_mean': 'K·s/m²'}
+        units = {'G_mean': 'K/m', 'G_max': 'K/m', 'R_mean': 'm/s', 'cooling_rate_mean': 'K/s',
+                 'cooling_rate_max': 'K/s', 'morphology_factor_mean': 'K·s/m²', 'spacing_mean': 'm'}
         unit = units.get(key, unit)
         return plot_value_map(V, P, vals, threshold=threshold, title=f"{key}\n{self._title()}",
                               x_label="Scanning Velocity (m/s)", y_label="Laser Power (W)", unit=unit,

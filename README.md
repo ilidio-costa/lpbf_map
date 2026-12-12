@@ -121,17 +121,19 @@ length, width, depth = pool.dimensions  # All in meters (SI)
 pool.plot_side_view()                   # Thermal cross-section visualization
 ```
 
-### Solidification & Microstructure (on `MeltPool`)
-Evaluates the Eagar-Tsai field on the trailing edge of the melt pool, where material re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
+### Solidification & Microstructure (on `MeltPool` and `RingMeltPool`)
+Evaluates the temperature field where each point of the melt pool last re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
 
 ```python
 pool.temperature_gradient, pool.solidification_rate, pool.cooling_rate   # grid-shaped, like pool.depth
-front = pool.solidification_front('transverse')    # full G, R, G·R field over the cross-section
+front = pool.solidification_front('transverse')    # dict: front['temperature_gradient'], front['cooling_rate'], ...
 pool.plot_solidification_fields()                   # contour maps of G, R, G·R, G/R
 pool.plot_gr_map()                                  # G–R solidification map
 pool.plot_microstructure('transverse')              # schematic grain structure (also 'longitudinal')
 grid_pool.plot_solidification_map('cooling_rate_mean', 'laser_power', 'scan_speed')
 ```
+
+Both pool objects call the same functions in `solidification.py`, each passing its own temperature field, and expose the same properties and plots. Everything is computed on first use and cached, so `RingPrintabilityMap` only works out G, R and cooling rate when one of them is plotted or read.
 
 Optional material constants switch on the Hunt/Gäumann columnar-to-equiaxed transition (`cet_coefficient`, `cet_exponent`, `nucleation_density`) and a cell-spacing law $\lambda = a_s (G R)^{-n_s}$ (`spacing_coefficient`, `spacing_exponent`). See [`examples/08_Solidification_Microstructure.ipynb`](examples/08_Solidification_Microstructure.ipynb).
 
