@@ -203,6 +203,8 @@ space.evaluate()
 space.plot_2d()
 ```
 
+Every map (`PrintabilitySpace`, `RingPrintabilityMap`) takes a `plot_style`: `'smooth'` (default) draws Gaussian-smoothed, curved boundaries that compare well with experimental points, and `'voxel'` draws one cell per grid point, showing exactly what was computed. Set it once on the object or per call, e.g. `space.plot_2d(..., style='voxel')`. Values are stored in SI units and converted only for display.
+
 ---
 
 ## Theoretical Framework

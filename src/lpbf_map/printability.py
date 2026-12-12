@@ -9,10 +9,13 @@ class PrintabilitySpace:
     Master Orchestrator.
     Encapsulates the MeltPool and DefectSuite. Evaluates the defect map lazily.
     """
-    def __init__(self, melt_pool: MeltPool, defect_suite: DefectSuite):
+    def __init__(self, melt_pool: MeltPool, defect_suite: DefectSuite, plot_style: str = 'smooth'):
         self.melt_pool = melt_pool
         self.defect_suite = defect_suite
         self.defect_map: Optional[np.ndarray] = None
+        # 'smooth' (curved, Gaussian-smoothed boundaries) or 'voxel' (one cell per grid point); default for
+        # every plot method, which can also override it with style=...
+        self.plot_style = plot_style
         
         # Store metadata for plotting
         self.defect_labels: Dict[int, str] = {0: "Safe"}
@@ -124,7 +127,7 @@ class PrintabilitySpace:
         
         return x_grid_full[slice_obj], y_grid_full[slice_obj], self.defect_map[slice_obj]
 
-    def plot_2d(self, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
+    def plot_2d(self, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None, style: Optional[str] = None):
         """
         Plots a 2D printability map. Automatically extracts the grids and defect map slice.
         Axis labels are derived from the parameter names passed as x_axis and y_axis.
@@ -153,10 +156,11 @@ class PrintabilitySpace:
             title=title,
             defect_map=defect_slice,
             defect_labels=self.defect_labels,
-            save_path=save_path
+            save_path=save_path,
+            style=style or self.plot_style
         )
 
-    def plot_individual_defects(self, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
+    def plot_individual_defects(self, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None, style: Optional[str] = None):
         """
         Plots an array of subplots, where each isolates a single defect criterion from the suite.
         """
@@ -201,10 +205,11 @@ class PrintabilitySpace:
             defect_labels=self.defect_labels,
             x_label=x_label,
             y_label=y_label,
-            save_path=save_path
+            save_path=save_path,
+            style=style or self.plot_style
         )
 
-    def plot_3d_safe_zone(self, x_axis: str, y_axis: str, z_axis: str, save_path: Optional[str] = None):
+    def plot_3d_safe_zone(self, x_axis: str, y_axis: str, z_axis: str, save_path: Optional[str] = None, style: Optional[str] = None):
         """
         Plots the 3D evolution of the safe zone across a third parameter.
         """
@@ -248,7 +253,8 @@ class PrintabilitySpace:
             defect_labels=self.defect_labels,
             x_label=x_label,
             y_label=y_label,
-            save_path=save_path
+            save_path=save_path,
+            style=style or self.plot_style
         )
 
     def value_map(self, criterion) -> np.ndarray:
@@ -267,7 +273,7 @@ class PrintabilitySpace:
         return out
 
     def plot_value_map(self, criterion, x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None,
-                       unit: str = '', save_path: Optional[str] = None):
+                       unit: str = '', save_path: Optional[str] = None, style: Optional[str] = None):
         """ Contours a criterion's continuous value over a 2D slice, with its threshold as a line. """
         from .printability_plots import plot_value_map
         from .units import get_parameter_formatting
@@ -281,9 +287,9 @@ class PrintabilitySpace:
         return plot_value_map(x_grid * xs, y_grid * ys, values[tuple(sl)], getattr(criterion, 'threshold', None),
                               title=f"{self.melt_pool.material.name} {type(criterion).__name__.replace('Criterion', '')}",
                               x_label=f'{xn} ({xu})' if xu else xn, y_label=f'{yn} ({yu})' if yu else yn,
-                              unit=unit, save_path=save_path)
+                              unit=unit, save_path=save_path, style=style or self.plot_style)
 
-    def plot_criterion_sweep(self, criterion_class: type, thresholds: list[float], x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None):
+    def plot_criterion_sweep(self, criterion_class: type, thresholds: list[float], x_axis: str, y_axis: str, fixed_indices: Optional[dict] = None, save_path: Optional[str] = None, style: Optional[str] = None):
         """
         Plots a parameter sweep for a single criterion across multiple threshold values, creating a stepped visualization of the boundary.
         """
@@ -326,5 +332,6 @@ class PrintabilitySpace:
             criterion_name=criterion_class.__name__.replace('Criterion', ''),
             x_label=x_label,
             y_label=y_label,
-            save_path=save_path
+            save_path=save_path,
+            style=style or self.plot_style
         )

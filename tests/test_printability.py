@@ -54,3 +54,23 @@ def test_plotting_bridge(tmp_path):
     save_file = os.path.join(tmp_path, "test_plot.png")
     space.plot_2d('scan_speed', 'laser_power', save_path=save_file)
     assert os.path.exists(save_file)
+
+
+def test_voxel_style_and_3d(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from lpbf_map.defects import BallingPlateauRayleighCriterion
+    mat = Material.from_library("Ti64")
+    P, v, h = np.meshgrid([100, 250, 400], [0.5, 1.0, 1.5], [80e-6, 120e-6], indexing='ij')
+    params = ProcessParameters(laser_power=P, scan_speed=v, beam_radius=50e-6, hatch_spacing=h)
+    suite = DefectSuite()
+    suite.add(1, BallingPlateauRayleighCriterion())
+    space = PrintabilitySpace(MeltPool(mat, params), suite, plot_style='voxel')
+    space.evaluate()
+    fig, _ = space.plot_2d('scan_speed', 'laser_power', fixed_indices={2: 0})
+    plt.close(fig)
+    fig, _ = space.plot_3d_safe_zone('scan_speed', 'laser_power', 'hatch_spacing')
+    plt.close(fig)
+    fig, _ = space.plot_3d_safe_zone('scan_speed', 'laser_power', 'hatch_spacing', style='smooth')
+    plt.close(fig)

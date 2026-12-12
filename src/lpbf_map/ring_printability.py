@@ -65,10 +65,15 @@ class RingPrintabilityMap:
         rpm.evaluate()                      # parallel over grid points (joblib if installed)
         rpm.plot_map(); rpm.plot_individual_defects(); rpm.plot_indicator('flank_aspect_ratio')
         rpm.plot_indicator('cooling_rate_mean')   # solidification is computed on first request, then cached
+        rpm.plot_map(style='voxel')               # one cell per grid point instead of smoothed boundaries
 
     evaluate() computes dimensions and defect indicators. Solidification quantities (G, R, cooling rate,
     G/R, ...; the keys of RingMeltPool.solidification_summary) are computed the first time one is asked
     for, through plot_indicator or results_for, using the n_jobs of the last evaluate().
+
+    Quantities are stored in SI units and converted for display only (dimensions shown in µm), as in
+    PrintabilitySpace. plot_style ('smooth' or 'voxel') sets how regions are drawn; see
+    printability_plots.STYLES.
 
     Defect priority on overlap follows DefectSuite: the lowest id wins (balling > lack of fusion > keyhole).
     """
@@ -76,7 +81,8 @@ class RingPrintabilityMap:
     def __init__(self, material: Material, ring_radius: float, laser_power: Sequence[float],
                  scan_speed: Sequence[float], beam_radius: float, hatch_spacing: Optional[float] = None,
                  layer_thickness: Optional[float] = None, center_power_fraction: float = 0.0,
-                 ambient_temperature: float = 298.0, solidification_resolution: int = 30, **indicator_kwargs):
+                 ambient_temperature: float = 298.0, solidification_resolution: int = 30,
+                 plot_style: str = 'smooth', **indicator_kwargs):
         self.material = material
         self.ring_radius = float(ring_radius)
         self.laser_power = np.asarray(laser_power, float)
@@ -87,6 +93,7 @@ class RingPrintabilityMap:
         self.center_power_fraction = float(center_power_fraction)
         self.ambient_temperature = float(ambient_temperature)
         self.solidification_resolution = int(solidification_resolution)
+        self.plot_style = plot_style            # 'smooth' or 'voxel'; plot methods can override with style=
         self._n_jobs = -1
         self.indicator_kwargs = indicator_kwargs
         self.results: dict = {}
@@ -148,16 +155,17 @@ class RingPrintabilityMap:
             t += f", centre {self.center_power_fraction:.0%}"
         return t
 
-    def plot_map(self, save_path: Optional[str] = None):
+    def plot_map(self, save_path: Optional[str] = None, style: Optional[str] = None):
         """Combined printability map (same style as PrintabilitySpace)."""
         from .printability_plots import plot_2d_printability_map
         self._require()
         V, P = self.grids
         labels = {k: v for k, v in self.defect_labels.items() if k == 0 or (self.defect_map == k).any()}
         return plot_2d_printability_map(V, P, self.defect_map, labels,
-                                        title=f"Ring Printability Map\n{self._title()}", save_path=save_path)
+                                        title=f"Ring Printability Map\n{self._title()}", save_path=save_path,
+                                        style=style or self.plot_style)
 
-    def plot_individual_defects(self, save_path: Optional[str] = None):
+    def plot_individual_defects(self, save_path: Optional[str] = None, style: Optional[str] = None):
         """One panel per criterion, ignoring the priority overlap."""
         from .printability_plots import plot_individual_defects_map
         self._require()
@@ -165,9 +173,11 @@ class RingPrintabilityMap:
         maps = {1: np.where(self.results['balling'], 1, 0), 3: np.where(self.results['keyhole'], 3, 0)}
         if 2 in self.defect_labels:
             maps[2] = np.where(self.results['lack_of_fusion'], 2, 0)
-        return plot_individual_defects_map(V, P, maps, self.defect_labels, save_path=save_path)
+        return plot_individual_defects_map(V, P, maps, self.defect_labels, save_path=save_path,
+                                           style=style or self.plot_style)
 
-    def plot_indicator(self, key: str, threshold: Optional[float] = None, save_path: Optional[str] = None):
+    def plot_indicator(self, key: str, threshold: Optional[float] = None, save_path: Optional[str] = None,
+                       style: Optional[str] = None):
         """
         Contour map of one stored quantity: an indicator (lof_ratio, balling_ratio, flank_aspect_ratio,
         vapour_depth_ratio), a dimension (length, width, depth, center_depth, gap_width; shown in µm) or a
@@ -187,4 +197,4 @@ class RingPrintabilityMap:
         unit = units.get(key, unit)
         return plot_value_map(V, P, vals, threshold=threshold, title=f"{key}\n{self._title()}",
                               x_label="Scanning Velocity (m/s)", y_label="Laser Power (W)", unit=unit,
-                              save_path=save_path)
+                              save_path=save_path, style=style or self.plot_style)

@@ -211,3 +211,16 @@ def test_preheat_changes_effective_properties_and_pool():
                                               ambient_temperature=773.0), ring_radius=100e-6)
     assert float(hot.material.thermal_conductivity) > float(cold.material.thermal_conductivity)
     assert hot.width > cold.width
+
+
+def test_plot_styles(mat):
+    import matplotlib.pyplot as plt
+    from lpbf_map import RingPrintabilityMap
+    rpm = RingPrintabilityMap(mat, ring_radius=150e-6, laser_power=[150.0, 400.0, 700.0], scan_speed=[0.3, 1.0, 2.0],
+                              beam_radius=40e-6, hatch_spacing=150e-6, layer_thickness=40e-6,
+                              plot_style='voxel').evaluate(n_jobs=1)
+    for fig, _ in (rpm.plot_map(), rpm.plot_individual_defects(), rpm.plot_indicator('depth'),
+                   rpm.plot_map(style='smooth')):
+        plt.close(fig)
+    with pytest.raises(ValueError):
+        rpm.plot_map(style='blocky')
