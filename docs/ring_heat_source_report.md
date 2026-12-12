@@ -24,7 +24,7 @@ Sections 2 to 6 give the model, section 7 the numerics and checks, section 8 the
 
 The beam is modelled as a circle of radius R whose line is blurred by the same Gaussian kernel as the library's spot, with 1/e radius a (`beam_radius`). Its incident surface flux is
 
-```latex
+```math
 q(r) = \frac{P}{\pi a^{2}} \exp\!\left(-\frac{r^{2}+R^{2}}{a^{2}}\right) I_{0}\!\left(\frac{2rR}{a^{2}}\right)
 ```
 
@@ -45,11 +45,11 @@ The blur a follows the convention of the existing Eagar-Tsai integrand, flux ∝
 
 The ring keeps the Eagar-Tsai form: only the lateral factor of the integrand changes. Following Eagar and Tsai, the part is a semi-infinite body with constant properties and an insulated top surface, and the source moves at speed v in +x. In the frame of the beam (x < 0 behind it, z < 0 into the part), the temperature rise is
 
-```latex
+```math
 T - T_{0} = \frac{A P}{\pi k} \sqrt{\frac{\alpha}{\pi}} \int_{0}^{\infty} \frac{2}{d(u)} \exp\!\left(-\frac{(\rho-R)^{2}}{d(u)} - \frac{z^{2}}{4\alpha u^{2}}\right) \tilde{I}_{0}\!\left(\frac{2\rho R}{d(u)}\right) \mathrm{d}u
 ```
 
-```latex
+```math
 d(u) = a^{2} + 4\alpha u^{2}, \qquad \rho = \sqrt{(x + v u^{2})^{2} + y^{2}}, \qquad \tilde{I}_{0}(\xi) = e^{-\xi} I_{0}(\xi)
 ```
 
@@ -109,13 +109,13 @@ The ring indicators keep the library's criteria but apply them to the parts of t
 
 Solidification conditions are taken where each point of the section freezes for the last time. Under the ring centre a point can melt under the front of the ring, freeze in the cooler centre and melt again under the rear. Only the final freezing sets the grains, so the solver keeps the trailing-most T = T\_m crossing at each (y, z):
 
-```latex
+```math
 x_{f}(y, z) = \min\{\, x : T(x, y, z) \ge T_{m} \,\}
 ```
 
 The crossing is bracketed on a grid of 160 points in x and refined by 40 bisection steps. The gradient there is computed by central differences with step 10⁻³ a. The quantities are those of the library's `solidification.py`, after Kurz and Fisher:
 
-```latex
+```math
 G = |\nabla T|, \qquad R = v \, \frac{\partial T / \partial x}{|\nabla T|}, \qquad \dot{T} = G R = v \, \frac{\partial T}{\partial x}, \qquad \mathbf{n} = \frac{\nabla T}{|\nabla T|}
 ```
 
@@ -129,7 +129,7 @@ The ring solver reproduces the library's Gaussian results to within 0.02% at R =
 
 **Quadrature.** Each point uses 160-node Gauss-Legendre quadrature in u over a window \[u\_lo, u\_hi\]. The window covers the times when the blurred ring can still overlap the point: |x + vs| ≤ R + 5√d(s). The upper bound is found by three fixed-point iterations, since d grows with s:
 
-```latex
+```math
 s_{hi} = s_{0} + \frac{R + 5\sqrt{d(s_{hi})}}{v}, \qquad s_{lo} = \max\!\left(0, \frac{-x - R - 5\sqrt{d(s_{hi})}}{v}\right), \qquad s_{0} = \max\!\left(0, -\frac{x}{v}\right)
 ```
 
@@ -210,7 +210,7 @@ The ring model reproduces published ring-beam LPBF results where the data allow 
 
 Papers give beam size as a D4σ (second-moment) diameter. For the blurred ring with a centre spot carrying a fraction f of the power, the second moment gives
 
-```latex
+```math
 \frac{D_{4\sigma}^{2}}{16} = (1-f)\,\frac{R^{2}+a^{2}}{2} + f\,\frac{a^{2}}{2}
 ```
 
@@ -331,25 +331,25 @@ The ring model shares the assumptions of Eagar-Tsai, and its defect thresholds a
 
 The ring is a line of power P spread evenly on a circle of radius R, convolved with a unit Gaussian kernel of 1/e radius a:
 
-```latex
+```math
 \lambda(\mathbf{r}') = \frac{P}{2\pi R}\,\delta(|\mathbf{r}'| - R), \qquad K_{a}(\boldsymbol{\rho}) = \frac{1}{\pi a^{2}} e^{-|\boldsymbol{\rho}|^{2}/a^{2}}, \qquad q = \lambda * K_{a}
 ```
 
 In polar coordinates, with φ the angle between r and r′ and |r − r′|² = r² + R² − 2rR cos φ:
 
-```latex
+```math
 q(r) = \frac{P}{2\pi R}\, R \int_{0}^{2\pi} \frac{1}{\pi a^{2}} e^{-(r^{2} + R^{2} - 2rR\cos\varphi)/a^{2}}\, \mathrm{d}\varphi = \frac{P}{2\pi^{2} a^{2}}\, e^{-(r^{2}+R^{2})/a^{2}} \int_{0}^{2\pi} e^{(2rR/a^{2})\cos\varphi}\, \mathrm{d}\varphi
 ```
 
 The integral representation of the modified Bessel function, the integral over 0 to 2π of exp(b cos φ) dφ = 2π I₀(b) (DLMF 10.32.1), gives
 
-```latex
+```math
 q(r) = \frac{P}{\pi a^{2}}\, e^{-(r^{2}+R^{2})/a^{2}}\, I_{0}\!\left(\frac{2rR}{a^{2}}\right)
 ```
 
 Both λ and K\_a integrate to P and 1, so q integrates to P for every R. At R = 0, I₀(0) = 1 and q is the Gaussian P/(πa²) exp(−r²/a²). For R ≫ a, the asymptote I₀(ξ) ≈ e^ξ / √(2πξ) gives
 
-```latex
+```math
 q(r) \approx \frac{P}{\pi a^{2}}\, \frac{a}{2\sqrt{\pi r R}}\, e^{-(r-R)^{2}/a^{2}}, \qquad q_{\max} \approx \frac{P}{2\pi^{3/2} a R} = \frac{P}{\pi a^{2}} \cdot \frac{a}{2\sqrt{\pi} R}
 ```
 
@@ -357,25 +357,25 @@ q(r) \approx \frac{P}{\pi a^{2}}\, \frac{a}{2\sqrt{\pi r R}}\, e^{-(r-R)^{2}/a^{
 
 An instantaneous point source releasing heat Q on the insulated surface of a half-space (image source included) raises the temperature by
 
-```latex
+```math
 \Delta T = \frac{2Q}{\rho c\, (4\pi\alpha s)^{3/2}} \exp\!\left(-\frac{|\mathbf{x} - \mathbf{x}'|^{2}}{4\alpha s}\right)
 ```
 
 after a time s (Carslaw and Jaeger). The beam releases A q dA′ ds per area and time. In the beam frame, the source that acted a time s ago was centred at (−vs, 0). Superposing over all past times and the source area:
 
-```latex
+```math
 \Delta T(x,y,z) = \int_{0}^{\infty} \frac{2A}{\rho c \sqrt{4\pi\alpha s}}\, e^{-z^{2}/4\alpha s} \left[\, q * G_{s} \right]\!(x + vs,\, y)\; \mathrm{d}s, \qquad G_{s}(\boldsymbol{\rho}) = \frac{1}{4\pi\alpha s} e^{-|\boldsymbol{\rho}|^{2}/4\alpha s}
 ```
 
 The in-plane factor is a convolution of the flux with the 2D heat kernel. Gaussian kernels compose, K\_a \* G\_s = K\_√d with d = a² + 4αs, and convolution is associative:
 
-```latex
+```math
 q * G_{s} = \lambda * (K_{a} * G_{s}) = \lambda * K_{\sqrt{d}} = \frac{P}{\pi d}\, e^{-(\rho^{2}+R^{2})/d}\, I_{0}\!\left(\frac{2\rho R}{d}\right), \qquad \rho^{2} = (x+vs)^{2} + y^{2}
 ```
 
 The last step repeats A.1 with a² replaced by d. With ρc = k/α and s = u², ds = 2u du:
 
-```latex
+```math
 \Delta T = \frac{2AP\alpha}{\pi k} \int_{0}^{\infty} \frac{e^{-z^{2}/4\alpha u^{2}}\, e^{-(\rho^{2}+R^{2})/d}\, I_{0}(2\rho R/d)}{d\; 2\sqrt{\pi\alpha}\, u}\, 2u\, \mathrm{d}u = \frac{AP}{\pi k}\sqrt{\frac{\alpha}{\pi}} \int_{0}^{\infty} \frac{2}{d}\, e^{-z^{2}/4\alpha u^{2}}\, e^{-(\rho^{2}+R^{2})/d}\, I_{0}\!\left(\frac{2\rho R}{d}\right) \mathrm{d}u
 ```
 
@@ -389,7 +389,7 @@ At R = 0 the integrand becomes (2/d) exp(−ρ²/d − z²/4αu²), the library'
 
 The heat equation with constant properties is linear in the source, so a ring carrying (1 − f)P plus a spot carrying fP gives
 
-```latex
+```math
 \Delta T = \Delta T_{\mathrm{ring}}\big((1-f)P,\, R,\, a\big) + \Delta T_{\mathrm{ring}}\big(fP,\, 0,\, a_{c}\big)
 ```
 
@@ -397,13 +397,13 @@ The heat equation with constant properties is linear in the source, so a ring ca
 
 In the beam frame the field is steady and the material moves at −v along x, so a material point has x(t) = x₀ − vt and
 
-```latex
+```math
 \frac{\mathrm{d}T}{\mathrm{d}t} = \frac{\partial T}{\partial x}\frac{\mathrm{d}x}{\mathrm{d}t} = -v\,\frac{\partial T}{\partial x}
 ```
 
 On the trailing edge ∂T/∂x > 0, so the cooling rate is v ∂T/∂x. The T\_m isotherm travels with the beam at velocity v along x relative to the material. Its speed along its own normal n = ∇T/|∇T|, which points into the liquid, is therefore
 
-```latex
+```math
 R = v\, \mathbf{e}_{x}\cdot\mathbf{n} = v\, \frac{\partial T/\partial x}{|\nabla T|}, \qquad G R = |\nabla T|\, v\, \frac{\partial T/\partial x}{|\nabla T|} = v\, \frac{\partial T}{\partial x} = \left|\frac{\mathrm{d}T}{\mathrm{d}t}\right|
 ```
 
@@ -413,7 +413,7 @@ A point at (y, z) traverses decreasing x, so the last time it is liquid is at th
 
 For an elliptical cross-section d(y) = D√(1 − (2y/W)²), tracks at 0 and h (h ≤ W) overlap least at y = h/2. The profile test then reads
 
-```latex
+```math
 D\sqrt{1 - (h/W)^{2}} \ge t \quad\Longleftrightarrow\quad \left(\frac{h}{W}\right)^{2} + \left(\frac{t}{D}\right)^{2} \le 1
 ```
 
