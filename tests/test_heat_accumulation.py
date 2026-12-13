@@ -86,3 +86,16 @@ def test_fields_reproduce_the_preheat_and_plot():
     h.plot_scan_snapshot(beam_fraction=0.6, tracks_shown=4)
     h.plot_temperature_field(track_counts=(1, 4))
     h.plot_build_history(n_layers=40)
+
+
+def test_layer_losses():
+    kw = dict(track_length=2e-3, tracks_before=0, interlayer_time=5.0, layers_before=150)
+    base = float(ThermalHistory(MAT, PARAMS, ScanStrategy(**kw)).layer_rise)
+    tiny = float(ThermalHistory(MAT, PARAMS, ScanStrategy(**kw, top_heat_transfer=1e-9)).layer_rise)
+    top = float(ThermalHistory(MAT, PARAMS, ScanStrategy(**kw, top_heat_transfer=200)).layer_rise)
+    side = float(ThermalHistory(MAT, PARAMS, ScanStrategy(**kw, side_heat_transfer=50, section_area=1e-4,
+                                                          section_perimeter=0.04)).layer_rise)
+    assert tiny == pytest.approx(base, rel=1e-6)
+    assert top < base and side < base
+    with pytest.raises(ValueError):
+        ScanStrategy(**kw, side_heat_transfer=10)

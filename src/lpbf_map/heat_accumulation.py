@@ -52,6 +52,12 @@ class ScanStrategy:
     baseplate_sink:      hold the baseplate at the ambient temperature (else semi-infinite part)
     rescan_count:        extra passes over each vector (0 = single scan)
     rescan_delay:        time between passes over the same point [s]; None = one vector period
+    top_heat_transfer:   loss coefficient of the top surface between layers (radiation + gas,
+                         linearised) [W/m²K]; 0 = adiabatic top. Used with baseplate_sink.
+    side_heat_transfer:  loss coefficient from the part walls into the surrounding powder [W/m²K];
+                         needs section_area and section_perimeter. 0 = no lateral loss.
+    section_area:        scanned cross-section of the part [m²] (for lateral losses)
+    section_perimeter:   perimeter of that cross-section [m]
     """
     track_length: ArrayLike = 5e-3
     jump_time: ArrayLike = 0.0
@@ -64,13 +70,21 @@ class ScanStrategy:
     baseplate_sink: bool = True
     rescan_count: int = 0
     rescan_delay: Optional[ArrayLike] = None
+    top_heat_transfer: ArrayLike = 0.0
+    side_heat_transfer: ArrayLike = 0.0
+    section_area: Optional[ArrayLike] = None
+    section_perimeter: Optional[ArrayLike] = None
 
     def __post_init__(self):
         if self.scan_pattern not in ('bidirectional', 'unidirectional'):
             raise ValueError("scan_pattern must be 'bidirectional' or 'unidirectional'.")
         if not 0.0 <= self.evaluation_position <= 1.0:
             raise ValueError("evaluation_position must be within [0, 1].")
-        for name in ('track_length', 'jump_time', 'interlayer_time', 'base_height', 'rescan_delay'):
+        if np.any(np.asarray(self.side_heat_transfer) > 0) and (self.section_area is None
+                                                                or self.section_perimeter is None):
+            raise ValueError("side_heat_transfer needs section_area and section_perimeter.")
+        for name in ('track_length', 'jump_time', 'interlayer_time', 'base_height', 'rescan_delay',
+                     'top_heat_transfer', 'side_heat_transfer', 'section_area', 'section_perimeter'):
             val = getattr(self, name)
             if val is not None:
                 arr = np.asarray(val, dtype=float)
@@ -105,12 +119,14 @@ class ThermalHistory:
         layer_t = p.layer_thickness if p.layer_thickness is not None else 0.0
         delay = s.rescan_delay if s.rescan_delay is not None else np.nan
         t_layer = s.interlayer_time if s.interlayer_time is not None else np.nan
+        side = (s.side_heat_transfer * s.section_perimeter / s.section_area
+                if s.section_area is not None else 0.0)          # [W/m³K] lateral sink per unit volume
         names = ['A', 'P', 'v', 'h', 't', 'T0', 'k', 'rho', 'cp', 'alpha', 'Tm',
-                 'L', 'tj', 'H0', 'delay', 't_layer']
+                 'L', 'tj', 'H0', 'delay', 't_layer', 'h_top', 'side']
         values = [m.absorptivity, p.laser_power, p.scan_speed, p.hatch_spacing, layer_t,
                   p.ambient_temperature, m.thermal_conductivity, m.density, m.specific_heat,
                   m.thermal_diffusivity, m.melting_temperature, s.track_length, s.jump_time,
-                  s.base_height, delay, t_layer]
+                  s.base_height, delay, t_layer, s.top_heat_transfer, side]
         arrays = np.broadcast_arrays(*[np.asarray(x, dtype=float) for x in values])
         return dict(zip(names, arrays))
 
@@ -179,6 +195,8 @@ class ThermalHistory:
 
         if not s.baseplate_sink:
             rise = g(zd - depth) + g(zd + depth)
+        elif np.any(q['h_top'] > 0):
+            rise = self._robin_series(q, zd, depth, tau, e_area)
         else:
             H = q['H0'] + s.layers_before * q['t']
             images = np.zeros(np.broadcast(tau, H, zd).shape)
@@ -191,7 +209,35 @@ class ThermalHistory:
             eigen = 2 * e_area / (q['rho'] * q['cp'] * H) * eigen
             rise = np.where(q['alpha'] * tau / H ** 2 < 0.25, images, eigen)
             rise = np.where(zd <= H, rise, 0.0)        # below the baseplate: not part of the model
+        # lateral loss into the powder: a uniform sink, so each layer's rise decays as exp(-beta·tau)
+        rise = rise * np.exp(-q['side'] / (q['rho'] * q['cp']) * tau)
         return np.maximum(rise, 0.0).sum(axis=0)
+
+    def _robin_series(self, q, zd, depth, tau, e_area):
+        """
+        Slab 0 ≤ zd ≤ H with a convective top (k ∂θ/∂zd = h_top·θ at zd = 0) and the baseplate held at
+        ambient (θ = 0 at zd = H). Eigenfunctions X = cos(λ·zd + φ), tan φ = -h_top/(kλ), λH + φ = (n+½)π.
+        """
+        s = self.strategy
+        H = q['H0'] + s.layers_before * q['t']
+        Bi = q['h_top'] * H / q['k']
+        n_terms = int(np.clip(np.nanmax(4 * H / np.sqrt(q['alpha'] * q['t_layer'])), 40, 3000))
+        n = np.arange(n_terms).reshape((-1,) + (1,) * np.ndim(Bi))
+        lo, hi = (n + 0.5) * np.pi + 0 * Bi, (n + 1.0) * np.pi + 0 * Bi
+        for _ in range(60):                                   # μ - atan(Bi/μ) = (n+½)π, bisection
+            mu = 0.5 * (lo + hi)
+            too_big = mu - np.arctan(Bi / mu) > (n + 0.5) * np.pi
+            hi, lo = np.where(too_big, mu, hi), np.where(too_big, lo, mu)
+        mu = 0.5 * (lo + hi)
+        lam = mu / H
+        phi = (n + 0.5) * np.pi - mu
+        norm = H / 2 - np.sin(2 * phi) / (4 * lam)
+        out = np.zeros(np.broadcast(tau, zd, H).shape)
+        for i in range(n_terms):                              # sum term by term to bound memory
+            li, pi, ni = lam[i], phi[i], norm[i]
+            out = out + np.cos(li * zd + pi) * np.cos(li * depth + pi) / ni * np.exp(-q['alpha'] * li ** 2 * tau)
+        out = e_area / (q['rho'] * q['cp']) * out
+        return np.where(zd <= H, out, 0.0)
 
     def temperature_field(self, y, z) -> np.ndarray:
         """
