@@ -71,3 +71,18 @@ def test_validation_and_plots():
     grid = ProcessParameters(P, 1.0, 50e-6, hatch_spacing=H, layer_thickness=30e-6)
     ThermalHistory(MAT, grid, ScanStrategy(interlayer_time=5.0, layers_before=50)).plot_map(
         'laser_power', 'hatch_spacing')
+
+
+def test_fields_reproduce_the_preheat_and_plot():
+    s = ScanStrategy(track_length=2e-3, tracks_before=8, interlayer_time=2.0, layers_before=150,
+                     evaluation_position=0.6)
+    h = ThermalHistory(MAT, PARAMS, s)
+    T_eff = 298.0 + float(h.preheat)
+    assert float(h.temperature_field(0.0, 0.0)) == pytest.approx(T_eff)
+    surf = h.surface_field(0.6 * 2e-3, 0.0, beam_position=0.6 * 2e-3, include_beam=False)
+    assert float(surf) == pytest.approx(T_eff)
+    # deeper and farther from the tracks is cooler
+    assert h.temperature_field(0.0, -300e-6) < h.temperature_field(0.0, 0.0)
+    h.plot_scan_snapshot(beam_fraction=0.6, tracks_shown=4)
+    h.plot_temperature_field(track_counts=(1, 4))
+    h.plot_build_history(n_layers=40)

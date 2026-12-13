@@ -153,10 +153,21 @@ class ThermalHistory:
     @property
     def layer_rise(self) -> np.ndarray:
         """ Temperature rise at the surface from earlier layers [K]. """
-        q, s = self._inputs(), self.strategy
+        q = self._inputs()
+        return self._layer_rise_at(q, np.zeros(q['P'].shape))
+
+    def _layer_rise_at(self, q, depth_below_surface) -> np.ndarray:
+        """
+        Rise from earlier layers at a depth below the current surface (array broadcasting with q).
+        Plane sources below an adiabatic top; with `baseplate_sink`, the baseplate at depth H is held
+        at ambient (image series at short times, eigenfunction series at long times).
+        """
+        s = self.strategy
+        zd = np.asarray(depth_below_surface, dtype=float)
         if s.interlayer_time is None or s.layers_before == 0:
-            return np.zeros(q['P'].shape)
-        j = np.arange(1, s.layers_before + 1).reshape((-1,) + (1,) * q['P'].ndim)
+            return np.zeros(np.broadcast(q['P'], zd).shape)
+        nd = np.broadcast(q['P'], zd).ndim
+        j = np.arange(1, s.layers_before + 1).reshape((-1,) + (1,) * nd)
         tau = j * q['t_layer']
         depth = j * q['t']
         e_area = (1 + s.rescan_count) * q['A'] * q['P'] / (q['v'] * q['h'])
@@ -167,21 +178,54 @@ class ThermalHistory:
             return pref * np.exp(-x ** 2 / diff)
 
         if not s.baseplate_sink:
-            rise = 2 * g(depth)
+            rise = g(zd - depth) + g(zd + depth)
         else:
-            # Slab with adiabatic top (z = 0) and baseplate at z = H held at ambient.
-            # Short times: image series; long times: eigenfunction series (both converge fast there).
             H = q['H0'] + s.layers_before * q['t']
-            images = np.zeros(np.broadcast(tau, H).shape)
+            images = np.zeros(np.broadcast(tau, H, zd).shape)
             for mm in range(-_IMAGE_TERMS, _IMAGE_TERMS + 1):
-                images = images + (-1) ** mm * (g(2 * mm * H + depth) + g(2 * mm * H - depth))
+                images = images + (-1) ** mm * (g(zd - depth + 2 * mm * H) + g(zd + depth + 2 * mm * H))
             eigen = np.zeros_like(images)
             for n in range(_EIGEN_TERMS):
                 lam = (n + 0.5) * np.pi / H
-                eigen = eigen + np.cos(lam * depth) * np.exp(-q['alpha'] * lam ** 2 * tau)
+                eigen = eigen + np.cos(lam * zd) * np.cos(lam * depth) * np.exp(-q['alpha'] * lam ** 2 * tau)
             eigen = 2 * e_area / (q['rho'] * q['cp'] * H) * eigen
             rise = np.where(q['alpha'] * tau / H ** 2 < 0.25, images, eigen)
+            rise = np.where(zd <= H, rise, 0.0)        # below the baseplate: not part of the model
         return np.maximum(rise, 0.0).sum(axis=0)
+
+    def temperature_field(self, y, z) -> np.ndarray:
+        """
+        Temperature [K] in the y–z cross-section at the moment the current track starts
+        (scalar parameter sets only). The current track runs along y = 0 at the surface z = 0;
+        earlier vectors lie at y = -n·h; z < 0 is below the surface. Same superposition as
+        `preheat`, evaluated at every (y, z) instead of only at the track: the value at (0, 0)
+        is the effective ambient temperature before capping.
+        """
+        q = self._inputs()
+        if q['P'].ndim:
+            raise ValueError("temperature_field needs a scalar parameter set; slice the grid first.")
+        q = {k: float(v) for k, v in q.items()}
+        s = self.strategy
+        y, z = np.broadcast_arrays(np.asarray(y, float), np.asarray(z, float))
+        T = np.full(y.shape, q['T0'])
+        coef = (q['A'] * q['P'] / q['v']) / (2 * np.pi * q['k'])
+        period = q['L'] / q['v'] + q['tj']
+        for k in range(1, s.tracks_before + 1):
+            if s.scan_pattern == 'unidirectional':
+                tau = k * period
+            else:
+                pos = s.evaluation_position * q['L'] / q['v']
+                tau = k * period if k % 2 == 0 else (k - 1) * period + 2 * pos + q['tj']
+            tau = max(tau, 1e-9)
+            r2 = (y + k * q['h']) ** 2 + z ** 2
+            T += (1 + s.rescan_count) * coef / tau * np.exp(-r2 / (4 * q['alpha'] * tau))
+        if s.rescan_count:
+            delay = q['delay'] if np.isfinite(q['delay']) else period
+            for m in range(1, s.rescan_count + 1):
+                tau = max(m * delay, 1e-9)
+                T += coef / tau * np.exp(-(y ** 2 + z ** 2) / (4 * q['alpha'] * tau))
+        T += self._layer_rise_at(q, -z)
+        return T
 
     # ------------------------------------------------------------------ results
     @property
@@ -232,7 +276,60 @@ class ThermalHistory:
             x_axis, y_axis, fixed_indices, save_path=save_path)
         return fig, axes, fractions, tuple(spaces)
 
+    def surface_field(self, x, y, beam_position: float, include_beam: bool = True) -> np.ndarray:
+        """
+        Top-view surface temperature [K] of the current layer while the beam is at x = beam_position
+        on the current vector (scalar parameter sets only). Follows the ScanStrategy: vector k back
+        lies at y = -k·h and was scanned +x (k even) or -x (k odd, bidirectional); each point uses its
+        own time since that vector passed it. With include_beam the Eagar–Tsai field of the moving beam
+        (current vector, +x) is superposed, so the melt pool and its wake appear.
+        """
+        from .solidification import _eagar_tsai_field
+        q = self._inputs()
+        if q['P'].ndim:
+            raise ValueError("surface_field needs a scalar parameter set; slice the grid first.")
+        q = {k: float(v) for k, v in q.items()}
+        s = self.strategy
+        x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+        L, v = q['L'], q['v']
+        period = L / v + q['tj']
+        t_now = beam_position / v
+        coef = (1 + s.rescan_count) * (q['A'] * q['P'] / v) / (2 * np.pi * q['k'])
+        T = np.full(x.shape, q['T0'])
+        for k in range(1, s.tracks_before + 1):
+            forward = s.scan_pattern == 'unidirectional' or k % 2 == 0
+            t_pass = -k * period + (x / v if forward else (L - x) / v)
+            tau = np.maximum(t_now - t_pass, 1e-9)
+            T += coef / tau * np.exp(-(y + k * q['h']) ** 2 / (4 * q['alpha'] * tau))
+        T += self._layer_rise_at(q, np.zeros(x.shape))
+        if include_beam:
+            md = {'thermal_diffusivity': q['alpha'], 'absorptivity': q['A'], 'thermal_conductivity': q['k']}
+            r = float(self.parameters.beam_radius)
+            T += _eagar_tsai_field(x - beam_position, y, 0.0, q['P'], v, r, md, 0.0)
+        return T
+
+    def plot_scan_snapshot(self, beam_fraction: float = 0.5, tracks_shown: Optional[int] = None,
+                           save_path: Optional[str] = None):
+        """
+        Scan strategy and the simulated temperature side by side: the scan path of the current layer
+        (top view, with vector directions and the beam), the surface temperature field at that moment,
+        and the cross-section through the beam.
+        """
+        from .heat_accumulation_plots import plot_scan_snapshot
+        return plot_scan_snapshot(self, beam_fraction, tracks_shown, save_path=save_path)
+
     # -------------------------------------------------------------------- plots
+    def plot_temperature_field(self, track_counts=(1, 5, 20), width: float = 1.5e-3, depth: float = 0.4e-3,
+                               save_path: Optional[str] = None):
+        """ Cross-section temperature fields as the current track starts, after 1, 5, 20 … earlier tracks. """
+        from .heat_accumulation_plots import plot_temperature_field
+        return plot_temperature_field(self, track_counts, width, depth, save_path=save_path)
+
+    def plot_build_history(self, n_layers: int = 300, depth: float = 3e-3, save_path: Optional[str] = None):
+        """ Temperature below the current surface as the build grows (layer number × depth). """
+        from .heat_accumulation_plots import plot_build_history
+        return plot_build_history(self, n_layers, depth, save_path=save_path)
+
     def plot_preheat_curve(self, n_layers: int = 200, save_path: Optional[str] = None):
         """ Effective preheat against layer number (scalar parameter sets only). """
         from .heat_accumulation_plots import plot_preheat_curve
