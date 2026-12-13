@@ -4,7 +4,7 @@ This document provides a detailed breakdown of the `lpbf_map` library's core arc
 
 ## System Flowchart
 
-The library follows a strict **Composition over Inheritance** model to represent physical and operational domains. The objects form a chain of custody where fundamental properties feed into complex solver engines. Shared equations (solidification) and shared plotting live in plain modules that the objects call from their own methods; they are not objects themselves.
+The library follows a strict **Composition over Inheritance** model to represent physical and operational domains. The objects form a chain of custody where fundamental properties feed into complex solver engines.
 
 ```mermaid
 flowchart TD
@@ -25,10 +25,6 @@ flowchart TD
     %% Defect State Section
     Defect[Defect Suite & Criteria]:::headerNode --> DefectAttr("• check(melt_pool, idx)<br>• LackOfFusionCriterion<br>• LackOfFusionDepthRatioCriterion<br>• BallingYadroitsevCriterion<br>• BallingPlateauRayleighCriterion<br>• KeyholeCriterion<br>• KeyholeGeometricCriterion<br>• KeyholeGanCriterion<br>• KeyholeKingCriterion"):::attrNode
 
-    %% Shared modules
-    Sol[["solidification.py<br>G, R, G·R, G/R, CET, spacing"]]:::moduleNode
-    Plots[["printability_plots.py<br>style = smooth | voxel"]]:::moduleNode
-
     %% Final Outputs
     PrintSpace[Printability Space]:::finalNode
     RingMap[Ring Printability Map]:::finalNode
@@ -43,16 +39,10 @@ flowchart TD
     DefectAttr --> PrintSpace
     RingAttr --> RingMap
 
-    Sol -. called by methods .-> Melt
-    Sol -. called by methods .-> Ring
-    Plots -. draws .-> PrintSpace
-    Plots -. draws .-> RingMap
-
     %% --- Styling & Theme ---
     classDef headerNode fill:#f9f9f9,stroke:#333,stroke-width:2px,font-weight:bold;
     classDef attrNode fill:#fff,stroke:#555,stroke-width:1px,text-align:left;
     classDef finalNode fill:#f0f7ff,stroke:#0066cc,stroke-width:2px,font-weight:bold;
-    classDef moduleNode fill:#fffaf0,stroke:#b8860b,stroke-width:1px,stroke-dasharray:4 2;
 ```
 
 ---
