@@ -50,20 +50,26 @@ For complete worked examples, see the [examples/](examples/) directory (13 Jupyt
 
 ## Architecture
 
-The library follows a strict **Composition-over-Inheritance** model. Independent objects for materials and machine configurations are passed into a central physics engine (`MeltPool`), which computes geometry. These geometries are evaluated by isolated `DefectCriterion` plugins under the direction of an orchestrator (`PrintabilitySpace`).
+The library follows a strict **Composition-over-Inheritance** model. Independent objects for materials and machine configurations are passed into a melt pool object, `MeltPool` for Gaussian beams or `RingMeltPool` for ring beams, which computes geometry. Gaussian pools are evaluated by `DefectCriterion` plugins under the direction of an orchestrator (`PrintabilitySpace`). Ring pools carry their own ring-adapted defect indicators, which `RingPrintabilityMap` sweeps over power and speed.
+
+Solidification is not a separate object. The equations live in one module, `solidification.py`, and both pool objects call it from their own methods and properties (`pool.cooling_rate`, `pool.solidification_front(...)`), each passing its own temperature field. Both printability maps draw through the same plotting module.
 
 ```mermaid
 flowchart TD
     Mat[Material] --> Melt[MeltPool]
     Proc[ProcessParameters] --> Melt
-    Melt --> PrintSpace[PrintabilitySpace]
-    Defect[DefectSuite] --> PrintSpace
-    Melt --> Sol["Solidification (G, R, microstructure)"]
     Mat --> Ring[RingMeltPool]
     Proc --> Ring
+    Melt --> PrintSpace[PrintabilitySpace]
+    Defect[DefectSuite] --> PrintSpace
     Ring --> RingMap[RingPrintabilityMap]
-    Ring --> Sol
+    Sol[["solidification.py<br>(shared equations)"]] -. used by methods of .-> Melt
+    Sol -. used by methods of .-> Ring
+    Plots[["printability_plots.py<br>(smooth / voxel)"]] -. draws .-> PrintSpace
+    Plots -. draws .-> RingMap
 ```
+
+Solid boxes are objects; double-edged boxes are modules of shared functions.
 
 > For the full architecture diagram and object reference, see [`docs/object_reference.md`](docs/object_reference.md).
 
