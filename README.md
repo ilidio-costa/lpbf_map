@@ -136,7 +136,7 @@ Superposes closed-form sources for earlier tracks, earlier layers (with a cooled
 
 ```python
 from lpbf_map import ScanStrategy, ThermalHistory
-strategy = ScanStrategy(track_length=5e-3, interlayer_time=2.0, layers_before=300, rescan_count=0)
+strategy = ScanStrategy(track_length=10e-3, interlayer_time=20.0, layers_before=300, rescan_count=0)
 history = ThermalHistory(material, params, strategy)   # params needs hatch_spacing (+ layer_thickness)
 pool = MeltPool(material, history.apply())
 history.plot_map('hatch_spacing', 'interlayer_time')   # strategy fields can be sweep axes too

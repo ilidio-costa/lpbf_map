@@ -3,7 +3,7 @@ Heat accumulation: effective preheat from earlier tracks, earlier layers and res
 
 Composition, as in the rest of the package:
 
-    strategy = ScanStrategy(track_length=5e-3, interlayer_time=10.0, layers_before=50)
+    strategy = ScanStrategy(track_length=10e-3, interlayer_time=10.0, layers_before=50)
     history  = ThermalHistory(material, params, strategy)
     hot      = history.apply()                       # ProcessParameters with ambient_temperature = T_eff
     pool     = MeltPool(material, hot)               # everything downstream sees the preheat
@@ -41,7 +41,7 @@ class ScanStrategy:
     Scan-path and build-timing description used by ThermalHistory. Numeric fields may be arrays
     that broadcast with the ProcessParameters grid (e.g. an interlayer-time sweep).
 
-    track_length:        length of one scan vector [m]
+    track_length:        length of one scan vector [m]; default 10 mm (typical stripe or island width)
     jump_time:           idle time between consecutive vectors (turnaround / jump) [s]
     scan_pattern:        'bidirectional' (meander) or 'unidirectional'
     evaluation_position: where along the current vector the preheat is evaluated, 0 = start, 1 = end
@@ -59,7 +59,7 @@ class ScanStrategy:
     section_area:        scanned cross-section of the part [m²] (for lateral losses)
     section_perimeter:   perimeter of that cross-section [m]
     """
-    track_length: ArrayLike = 5e-3
+    track_length: ArrayLike = 10e-3
     jump_time: ArrayLike = 0.0
     scan_pattern: str = 'bidirectional'
     evaluation_position: float = 0.5
