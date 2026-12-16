@@ -33,6 +33,7 @@ from .parameters import ProcessParameters
 ArrayLike = Union[float, np.ndarray]
 _IMAGE_TERMS = 4
 _EIGEN_TERMS = 40
+_DEFAULT_EXPOSURE_TIME = 10.0     # [s] laser-on time per layer when nothing else is known (educated guess)
 
 
 @dataclass
@@ -46,8 +47,15 @@ class ScanStrategy:
     scan_pattern:        'bidirectional' (meander) or 'unidirectional'
     evaluation_position: where along the current vector the preheat is evaluated, 0 = start, 1 = end
     tracks_before:       number of earlier vectors in the current layer that are summed
-    interlayer_time:     time between the starts of consecutive layers [s]; None disables layer heating
-    layers_before:       number of layers already built under the current one
+    interlayer_time:     time between the starts of consecutive layers [s]. None (default) derives it as
+                         recoat_time + layer exposure time (see below); a value given here overrides that.
+    recoat_time:         recoater stroke, powder settling and gas/machine dwell per layer [s]
+                         (educated guess 10 s; machine dependent, roughly 5-15 s)
+    layer_exposure_time: laser-on time for the whole build plate per layer [s]. None derives it from
+                         scanned_area/(v·h); with neither given, 10 s is assumed (so the default
+                         interlayer time is 20 s)
+    scanned_area:        total area scanned per layer on the plate, all parts together [m²]
+    layers_before:       number of layers already built under the current one (0 = no layer heating)
     base_height:         part height below the first counted layer (e.g. supports) [m]
     baseplate_sink:      hold the baseplate at the ambient temperature (else semi-infinite part)
     rescan_count:        extra passes over each vector (0 = single scan)
@@ -65,6 +73,9 @@ class ScanStrategy:
     evaluation_position: float = 0.5
     tracks_before: int = 20
     interlayer_time: Optional[ArrayLike] = None
+    recoat_time: ArrayLike = 10.0
+    layer_exposure_time: Optional[ArrayLike] = None
+    scanned_area: Optional[ArrayLike] = None
     layers_before: int = 0
     base_height: ArrayLike = 0.0
     baseplate_sink: bool = True
@@ -83,7 +94,8 @@ class ScanStrategy:
         if np.any(np.asarray(self.side_heat_transfer) > 0) and (self.section_area is None
                                                                 or self.section_perimeter is None):
             raise ValueError("side_heat_transfer needs section_area and section_perimeter.")
-        for name in ('track_length', 'jump_time', 'interlayer_time', 'base_height', 'rescan_delay',
+        for name in ('track_length', 'jump_time', 'interlayer_time', 'recoat_time', 'layer_exposure_time',
+                     'scanned_area', 'base_height', 'rescan_delay',
                      'top_heat_transfer', 'side_heat_transfer', 'section_area', 'section_perimeter'):
             val = getattr(self, name)
             if val is not None:
@@ -114,11 +126,11 @@ class ThermalHistory:
         m = self.material.resolve(p.ambient_temperature)        # constants for temperature tables
         if p.hatch_spacing is None:
             raise ValueError("ThermalHistory needs ProcessParameters.hatch_spacing.")
-        if s.interlayer_time is not None and s.layers_before > 0 and p.layer_thickness is None:
+        if s.layers_before > 0 and p.layer_thickness is None:
             raise ValueError("Layer heating needs ProcessParameters.layer_thickness.")
         layer_t = p.layer_thickness if p.layer_thickness is not None else 0.0
         delay = s.rescan_delay if s.rescan_delay is not None else np.nan
-        t_layer = s.interlayer_time if s.interlayer_time is not None else np.nan
+        t_layer = self._interlayer_time(p, s)
         side = (s.side_heat_transfer * s.section_perimeter / s.section_area
                 if s.section_area is not None else 0.0)          # [W/m³K] lateral sink per unit volume
         names = ['A', 'P', 'v', 'h', 't', 'T0', 'k', 'rho', 'cp', 'alpha', 'Tm',
@@ -129,6 +141,23 @@ class ThermalHistory:
                   s.base_height, delay, t_layer, s.top_heat_transfer, side]
         arrays = np.broadcast_arrays(*[np.asarray(x, dtype=float) for x in values])
         return dict(zip(names, arrays))
+
+    @staticmethod
+    def _interlayer_time(p, s):
+        if s.interlayer_time is not None:
+            return s.interlayer_time
+        if s.layer_exposure_time is not None:
+            exposure = s.layer_exposure_time
+        elif s.scanned_area is not None:
+            exposure = s.scanned_area / (p.scan_speed * p.hatch_spacing)
+        else:
+            exposure = _DEFAULT_EXPOSURE_TIME
+        return s.recoat_time + exposure
+
+    @property
+    def interlayer_time(self) -> np.ndarray:
+        """ Time between the starts of consecutive layers [s] actually used (given or derived). """
+        return self._inputs()['t_layer']
 
     @property
     def shape(self) -> tuple:
@@ -180,7 +209,7 @@ class ThermalHistory:
         """
         s = self.strategy
         zd = np.asarray(depth_below_surface, dtype=float)
-        if s.interlayer_time is None or s.layers_before == 0:
+        if s.layers_before == 0:
             return np.zeros(np.broadcast(q['P'], zd).shape)
         nd = np.broadcast(q['P'], zd).ndim
         j = np.arange(1, s.layers_before + 1).reshape((-1,) + (1,) * nd)

@@ -99,3 +99,15 @@ def test_layer_losses():
     assert top < base and side < base
     with pytest.raises(ValueError):
         ScanStrategy(**kw, side_heat_transfer=10)
+
+
+def test_interlayer_time_from_recoat_and_exposure():
+    h = ThermalHistory(MAT, PARAMS, ScanStrategy(layers_before=10))
+    assert float(h.interlayer_time) == pytest.approx(20.0)                       # default guess
+    s = ScanStrategy(recoat_time=8.0, scanned_area=1e-3, layers_before=10)
+    expected = 8.0 + 1e-3 / (PARAMS.scan_speed * PARAMS.hatch_spacing)
+    assert float(ThermalHistory(MAT, PARAMS, s).interlayer_time) == pytest.approx(expected)
+    s = ScanStrategy(recoat_time=8.0, layer_exposure_time=4.0, interlayer_time=30.0, layers_before=10)
+    assert float(ThermalHistory(MAT, PARAMS, s).interlayer_time) == 30.0       # explicit value wins
+    assert float(ThermalHistory(MAT, PARAMS, ScanStrategy(recoat_time=8.0, layer_exposure_time=4.0,
+                                                          layers_before=10)).interlayer_time) == 12.0

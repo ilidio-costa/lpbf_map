@@ -153,8 +153,6 @@ def plot_build_history(history, n_layers, depth, save_path: Optional[str] = None
     from dataclasses import replace
     if len(history.shape):
         raise ValueError("plot_build_history needs a scalar parameter set.")
-    if history.strategy.interlayer_time is None:
-        raise ValueError("Set ScanStrategy.interlayer_time to model layer heating.")
     z = np.linspace(-depth, 0, 150)
     layers = np.unique(np.linspace(1, n_layers, 120).astype(int))
     M = np.array([replace(history, strategy=replace(history.strategy, layers_before=int(n), tracks_before=0,
@@ -174,7 +172,7 @@ def plot_build_history(history, n_layers, depth, save_path: Optional[str] = None
     ax.set_ylabel('depth below the current surface (mm)')
     fig.colorbar(cf, ax=ax).set_label('Temperature (K)')
     ax.set_title(f'{history.material.name}: heat building up layer by layer '
-                 f'({float(history.strategy.interlayer_time):g} s between layers)', fontsize=12)
+                 f'({float(np.max(history.interlayer_time)):g} s between layers)', fontsize=12)
     plt.tight_layout()
     if save_path:
         plt.savefig(save_path, dpi=250, bbox_inches='tight')

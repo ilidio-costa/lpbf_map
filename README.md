@@ -136,11 +136,15 @@ Superposes closed-form sources for earlier tracks, earlier layers (with a cooled
 
 ```python
 from lpbf_map import ScanStrategy, ThermalHistory
-strategy = ScanStrategy(track_length=10e-3, interlayer_time=20.0, layers_before=300, rescan_count=0)
+strategy = ScanStrategy(track_length=10e-3, recoat_time=10.0, layer_exposure_time=10.0,  # 20 s per layer
+                        layers_before=300, rescan_count=0)
 history = ThermalHistory(material, params, strategy)   # params needs hatch_spacing (+ layer_thickness)
 pool = MeltPool(material, history.apply())
 history.plot_map('hatch_spacing', 'interlayer_time')   # strategy fields can be sweep axes too
 ```
+
+The timing defaults (10 s recoat + 10 s exposure) are educated guesses. Read the limitations in
+[docs/heat_accumulation.md](docs/heat_accumulation.md) before relying on the numbers.
 
 ### `DesignSpace` — Design of Experiments
 Samples any number of process variables (including `ScanStrategy` fields such as `interlayer_time`), evaluates every candidate with the physics and the `DefectSuite`, and picks runs inside the predicted safe window (maximin or D-optimal, unit or dimensionless coordinates).
