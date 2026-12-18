@@ -50,15 +50,19 @@ For complete worked examples, see the [examples/](examples/) directory (13 Jupyt
 
 ## Architecture
 
-The library follows a strict **Composition-over-Inheritance** model. Independent objects for materials and machine configurations are passed into a central physics engine (`MeltPool`), which computes geometry. These geometries are evaluated by isolated `DefectCriterion` plugins under the direction of an orchestrator (`PrintabilitySpace`).
+The library follows a strict **Composition-over-Inheritance** model. Independent objects for materials and machine configurations are passed into a melt pool object, `MeltPool` for Gaussian beams or `RingMeltPool` for ring beams, which computes geometry. Gaussian pools are evaluated by `DefectCriterion` plugins under the direction of an orchestrator (`PrintabilitySpace`). Ring pools carry their own ring-adapted defect indicators, which `RingPrintabilityMap` sweeps over power and speed.
+
+Solidification is not a separate object. The equations live in one module, `solidification.py`, and both pool objects call it from their own methods and properties (`pool.cooling_rate`, `pool.solidification_front(...)`), each passing its own temperature field.
 
 ```mermaid
 flowchart TD
     Mat[Material] --> Melt[MeltPool]
     Proc[ProcessParameters] --> Melt
+    Mat --> Ring[RingMeltPool]
+    Proc --> Ring
     Melt --> PrintSpace[PrintabilitySpace]
     Defect[DefectSuite] --> PrintSpace
-    Melt --> Sol["Solidification (G, R, microstructure)"]
+    Ring --> RingMap[RingPrintabilityMap]
 ```
 
 > For the full architecture diagram and object reference, see [`docs/object_reference.md`](docs/object_reference.md).
@@ -117,19 +121,41 @@ length, width, depth = pool.dimensions  # All in meters (SI)
 pool.plot_side_view()                   # Thermal cross-section visualization
 ```
 
-### Solidification & Microstructure (on `MeltPool`)
-Evaluates the Eagar-Tsai field on the trailing edge of the melt pool, where material re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
+### Solidification & Microstructure (on `MeltPool` and `RingMeltPool`)
+Evaluates the temperature field where each point of the melt pool last re-solidifies, and returns the temperature gradient $G = |\nabla T|$, the solidification rate $R = v\,\partial_x T/|\nabla T|$, the cooling rate $G \cdot R$, the morphology factor $G/R$ and the local grain growth direction.
 
 ```python
 pool.temperature_gradient, pool.solidification_rate, pool.cooling_rate   # grid-shaped, like pool.depth
-front = pool.solidification_front('transverse')    # full G, R, G·R field over the cross-section
+front = pool.solidification_front('transverse')    # dict: front['temperature_gradient'], front['cooling_rate'], ...
 pool.plot_solidification_fields()                   # contour maps of G, R, G·R, G/R
 pool.plot_gr_map()                                  # G–R solidification map
 pool.plot_microstructure('transverse')              # schematic grain structure (also 'longitudinal')
 grid_pool.plot_solidification_map('cooling_rate_mean', 'laser_power', 'scan_speed')
 ```
 
+Both pool objects call the same functions in `solidification.py`, each passing its own temperature field, and expose the same properties and plots. Everything is computed on first use and cached, so `RingPrintabilityMap` only works out G, R and cooling rate when one of them is plotted or read.
+
 Optional material constants switch on the Hunt/Gäumann columnar-to-equiaxed transition (`cet_coefficient`, `cet_exponent`, `nucleation_density`) and a cell-spacing law $\lambda = a_s (G R)^{-n_s}$ (`spacing_coefficient`, `spacing_exponent`). See [`examples/08_Solidification_Microstructure.ipynb`](examples/08_Solidification_Microstructure.ipynb).
+
+### `RingMeltPool` — Ring-Shaped Beams
+Models a ring-mode (annular) laser: a circle of radius $R$ blurred by the same Gaussian as `MeltPool` (`beam_radius` = $a$), with an optional centre spot. The surface flux is $q(r) = \frac{P}{\pi a^2} e^{-(r^2+R^2)/a^2} I_0\!\left(\frac{2rR}{a^2}\right)$, and `ring_radius=0` gives back the Gaussian Eagar-Tsai solution exactly. A ring pool can be W-shaped or split in two, so the dimensions come from envelopes of the field and a transverse depth profile $d(y)$, not from the centreline.
+
+```python
+from lpbf_map import RingMeltPool, RingPrintabilityMap
+ring = RingMeltPool(material, params, ring_radius=150e-6, center_power_fraction=0.0)  # scalar parameters
+ring.dimensions            # length, width, depth, center_depth, gap_width, vapour_depth, depth profile d(y)
+ring.flanks                # lobes of d(y): the parts of the pool that behave like a track
+ring.defect_indicators()   # ring-adapted lack of fusion, balling and keyhole proxy
+ring.plot_top_view(); ring.plot_side_view(); ring.plot_cross_section()
+ring.plot_solidification_fields(); ring.plot_microstructure('transverse')
+
+rpm = RingPrintabilityMap(material, ring_radius=150e-6, laser_power=np.linspace(150, 700, 12),
+                          scan_speed=np.linspace(0.3, 2.0, 12), beam_radius=40e-6,
+                          hatch_spacing=150e-6, layer_thickness=40e-6).evaluate()
+rpm.plot_map(); rpm.plot_indicator('depth')
+```
+
+Temperature-dependent materials work as in `MeltPool`: tables are resolved to effective constants for `ambient_temperature` when the pool is created (the original is kept as `source_material`). The keyhole thresholds are borrowed from Gaussian-beam studies and are not calibrated for ring beams, so the keyhole region reads as vapour-recoil risk. See [`examples/14_Ring_Heat_Source.ipynb`](examples/14_Ring_Heat_Source.ipynb) and the comparison with a Gaussian beam in [`examples/15_Gaussian_vs_Ring.ipynb`](examples/15_Gaussian_vs_Ring.ipynb), and a comparison with three published ring-beam studies (Ti-6Al-4V, IN718, 316L) in [`examples/16_Ring_Literature_Validation.ipynb`](examples/16_Ring_Literature_Validation.ipynb). The model, equations, derivations and case study are written up in [`docs/ring_heat_source_report.md`](docs/ring_heat_source_report.md), and the published work on ring beams in [`docs/ring_beam_literature_review.md`](docs/ring_beam_literature_review.md).
 
 ### `ThermalHistory` — Heat Accumulation
 Superposes closed-form sources for earlier tracks, earlier layers (with a cooled baseplate) and rescans to give the effective preheat of the current track. `apply()` returns `ProcessParameters` with that preheat as `ambient_temperature`, so every other object uses it unchanged.
@@ -181,6 +207,8 @@ space.evaluate()
 space.plot_2d()
 ```
 
+Every map (`PrintabilitySpace`, `RingPrintabilityMap`) takes a `plot_style`: `'smooth'` (default) draws Gaussian-smoothed, curved boundaries that compare well with experimental points, and `'voxel'` draws one cell per grid point, showing exactly what was computed. Set it once on the object or per call, e.g. `space.plot_2d(..., style='voxel')`. Values are stored in SI units and converted only for display.
+
 ---
 
 ## Theoretical Framework
@@ -189,6 +217,7 @@ space.plot_2d()
 - **Conduction Mode (Eagar-Tsai Model):** Utilizes a traveling Gaussian-distributed heat source on a semi-infinite substrate to predict surface dimensions ($W$ and $L$).
 - **Deep Penetration Mode (Gladush-Smurov Model):** Accounts for keyhole physics by treating the laser as a cylindrical heat source, providing accurate depth ($D$) predictions in high-intensity regimes.
 - **Dimensionless Scaling (Rubenchik Model):** Normalizes spatial coordinates and thermal variables to determine melt pool dimensions via universal functions ($g$) and normalized enthalpy ($B$).
+- **Ring Source (Eagar-Tsai, blurred ring):** Convolving a ring of radius $R$ with the Gaussian kernel keeps the Eagar-Tsai time integral; only its lateral factor changes, to $\frac{2}{d}\exp\left(-\frac{(\rho-R)^2}{d}\right)\tilde I_0\left(\frac{2\rho R}{d}\right)$ with $d = a^2 + 4\alpha s$ and $\tilde I_0 = e^{-\xi} I_0(\xi)$.
 
 ### Defect Evaluation Criteria
 
@@ -206,6 +235,16 @@ Each defect criterion is encapsulated within an isolated Python module in `src/l
 | **Hot cracking** | Freezing range, terminal range, Kou index, Clyne–Davies CSC, RDG (experimental) | `hot_cracking.py` | value $>$ user-set threshold (see `docs/defect_suite.md`) |
 
 > For details on the priority routing and how to write custom defect plugins, see [`docs/defect_suite.md`](docs/defect_suite.md).
+
+#### Ring-Adapted Criteria (`RingMeltPool.defect_indicators`)
+
+A ring inflates the overall width, so the criteria are applied to the parts of the pool that behave like a track: the flanks of the depth profile $d(y)$ and the separate surface tracks.
+
+| Defect Type | Indicator | Defect Condition (Returns `True`) |
+| :--- | :--- | :--- |
+| **Lack of Fusion** | Profile overlap $D_{ov}(h) = \min_y \max_k d(y - k\,h)$ | $D_{ov} / layer\_thickness < 1$ |
+| **Balling** | Yadroitsev on one surface track of width $w$ | $(\pi \cdot w/length) \le \sqrt{2/3}$ |
+| **Keyholing (proxy)** | Deepest flank, and depth of the boiling zone | $depth/width > 1/2.3$ per flank, or $vapour\_depth > beam\_radius$ |
 
 ---
 
@@ -244,6 +283,26 @@ Each defect criterion is encapsulated within an isolated Python module in `src/l
 ### Melt Pool Dimensions Sweep
 <div align="center">
   <img src="examples/plots/2d_dimensions.png" alt="melt_pool_dimensions" width="450">
+</div>
+
+### Ring Melt Pool Thermal Views
+Top view with the ring outline, longitudinal side view, and transverse cross-section with the melting (cyan) and boiling (white) isotherms, the flanks and the neighbouring tracks.
+<div align="center">
+  <img src="examples/plots/ring_top_view.png" alt="ring_top_view" width="450">
+</div>
+<div align="center">
+  <img src="examples/plots/ring_side_view.png" alt="ring_side_view" width="450">
+</div>
+<div align="center">
+  <img src="examples/plots/ring_cross_section.png" alt="ring_cross_section" width="450">
+</div>
+
+### Gaussian vs Ring Heat Source
+<div align="center">
+  <img src="examples/plots/gauss_vs_ring_sections.png" alt="gaussian_vs_ring_sections" width="450">
+</div>
+<div align="center">
+  <img src="examples/plots/gauss_vs_ring_printability.png" alt="gaussian_vs_ring_printability" width="700">
 </div>
 
 ---
@@ -305,6 +364,9 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 │   ├── materials.py            # Material class + factory pattern
 │   ├── parameters.py           # ProcessParameters class
 │   ├── meltpool.py             # MeltPool physics hub
+│   ├── ring_meltpool.py        # RingMeltPool: ring-shaped beam, depth profile, flanks, ring defect indicators
+│   ├── ring_meltpool_plots.py  # Ring top view, side view, transverse cross-section
+│   ├── ring_printability.py    # RingPrintabilityMap: power x speed maps for ring beams
 │   ├── printability.py         # PrintabilitySpace orchestrator
 │   ├── meltpool_plots.py       # Thermal cross-section visualizations
 │   ├── printability_plots.py   # Processing map visualizations
@@ -362,6 +424,8 @@ Mathematical shorthand is permitted only as local variables inside solver scopes
 - J. D. Hunt, "Steady state columnar and equiaxed growth of dendrites and eutectic," *Materials Science and Engineering*, vol. 65, no. 1, pp. 75-83, 1984.
 - M. Gäumann, C. Bezençon, P. Canalis, and W. Kurz, "Single-crystal laser deposition of superalloys: processing–microstructure maps," *Acta Materialia*, vol. 49, no. 6, pp. 1051-1062, 2001.
 - W. Kurz and D. J. Fisher, *Fundamentals of Solidification*, Trans Tech Publications.
+- H. S. Carslaw and J. C. Jaeger, *Conduction of Heat in Solids*, 2nd ed., Oxford University Press, 1959.
+- F. W. J. Olver et al. (eds.), *NIST Digital Library of Mathematical Functions*, §10.32 and §10.40 (modified Bessel functions), https://dlmf.nist.gov/10.
 
 ## Citation
 If you use this simulator in your research, please cite it as:

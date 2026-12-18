@@ -23,34 +23,34 @@ _AXIAL_LIMIT = 0.2   # in-plane fraction of the growth direction below which gra
 
 
 def _fusion_outline(ax, field, scale=_UM, **kw):
-    T_m = field.melting_temperature if field.peak_temperature is not None else None
+    T_m = field['melting_temperature'] if field['peak_temperature'] is not None else None
     style = dict(colors='k', linewidths=1.2)
     style.update(kw)
     if T_m is not None:
-        ax.contour(field.y * scale, field.z * scale, field.peak_temperature, levels=[T_m], **style)
+        ax.contour(field['y'] * scale, field['z'] * scale, field['peak_temperature'], levels=[T_m], **style)
 
 
 def plot_transverse_fields(pool, field, save_path: Optional[str] = None):
     """ 2×2 contour maps of G, R, cooling rate and G/R across the transverse section. """
     panels = [
-        (field.temperature_gradient, 'Temperature gradient G', 'K/m', True),
-        (field.solidification_rate, 'Solidification rate R', 'm/s', False),
-        (field.cooling_rate, 'Cooling rate G·R', 'K/s', True),
-        (field.morphology_factor, 'Morphology factor G/R', 'K·s/m²', True),
+        (field['temperature_gradient'], 'Temperature gradient G', 'K/m', True),
+        (field['solidification_rate'], 'Solidification rate R', 'm/s', False),
+        (field['cooling_rate'], 'Cooling rate G·R', 'K/s', True),
+        (field['morphology_factor'], 'Morphology factor G/R', 'K·s/m²', True),
     ]
-    aspect = field.meltpool_depth / max(field.meltpool_width, 1e-12)
+    aspect = field['meltpool_depth'] / max(field['meltpool_width'], 1e-12)
     fig, axes = plt.subplots(2, 2, figsize=(11, 2 * 4.2 * max(aspect, 0.35) + 1.6), constrained_layout=True)
     for ax, (data, title, unit, log) in zip(axes.ravel(), panels):
-        d = np.where(field.melted & np.isfinite(data) & (data > 0 if log else True), data, np.nan)
+        d = np.where(field['melted'] & np.isfinite(data) & (data > 0 if log else True), data, np.nan)
         if log:
             lo, hi = np.nanpercentile(d, 1), np.nanmax(d)
             levels = np.geomspace(lo, hi, 30)
             norm = LogNorm(lo, hi)
-            ax.contourf(field.y * _UM, field.z * _UM, np.clip(d, lo, hi), levels=levels,
+            ax.contourf(field['y'] * _UM, field['z'] * _UM, np.clip(d, lo, hi), levels=levels,
                         norm=norm, cmap='inferno')
         else:
             norm = plt.Normalize(np.nanmin(d), np.nanmax(d))
-            ax.contourf(field.y * _UM, field.z * _UM, d, levels=30, norm=norm, cmap='inferno')
+            ax.contourf(field['y'] * _UM, field['z'] * _UM, d, levels=30, norm=norm, cmap='inferno')
         _fusion_outline(ax, field)
         ax.set_aspect('equal')
         ax.set_title(title, fontsize=12)
@@ -71,10 +71,10 @@ def plot_gr_map(pool, field, idx=None, save_path: Optional[str] = None):
     with iso-lines of cooling rate (G·R) and morphology factor (G/R), and the Hunt/Gäumann
     columnar and equiaxed limits when the Material carries CET constants.
     """
-    m = field.melted & np.isfinite(field.temperature_gradient) & (field.solidification_rate > 0)
-    G = field.temperature_gradient[m]
-    R = field.solidification_rate[m]
-    depth = -field.z[m] * _UM
+    m = field['melted'] & np.isfinite(field['temperature_gradient']) & (field['solidification_rate'] > 0)
+    G = field['temperature_gradient'][m]
+    R = field['solidification_rate'][m]
+    depth = -field['z'][m] * _UM
 
     fig, ax = plt.subplots(figsize=(7.5, 6))
     sc = ax.scatter(R, G, c=depth, cmap='inferno_r', s=10, edgecolors='none', zorder=3)
@@ -148,21 +148,21 @@ def _equiaxed_labels(points, n0, area_bounds, rng, start_label):
 
 
 def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
-    y_axis = field.y[0, :]
-    z_axis = field.z[:, 0]
-    G = field.temperature_gradient
+    y_axis = field['y'][0, :]
+    z_axis = field['z'][:, 0]
+    G = field['temperature_gradient']
     # In-plane (y–z) growth direction; grains grow up the gradient into the liquid.
-    gy = np.nan_to_num(field.growth_direction[..., 1])
-    gz = np.nan_to_num(field.growth_direction[..., 2])
+    gy = np.nan_to_num(field['growth_direction'][..., 1])
+    gz = np.nan_to_num(field['growth_direction'][..., 2])
     interp_gy = RegularGridInterpolator((z_axis, y_axis), gy, bounds_error=False, fill_value=0.0)
     interp_gz = RegularGridInterpolator((z_axis, y_axis), gz, bounds_error=False, fill_value=0.0)
-    T_m = field.melting_temperature
-    interp_T = RegularGridInterpolator((z_axis, y_axis), field.peak_temperature, bounds_error=False,
+    T_m = field['melting_temperature']
+    interp_T = RegularGridInterpolator((z_axis, y_axis), field['peak_temperature'], bounds_error=False,
                                        fill_value=0.0)
 
     # Fusion line from the peak-temperature contour.
     import contourpy
-    lines = contourpy.contour_generator(y_axis, z_axis, field.peak_temperature).lines(T_m)
+    lines = contourpy.contour_generator(y_axis, z_axis, field['peak_temperature']).lines(T_m)
     boundary = max(lines, key=len)
     seg = np.r_[0, np.cumsum(np.hypot(*np.diff(boundary, axis=0).T))]
     s_seeds = np.arange(grain_spacing / 2, seg[-1], grain_spacing)
@@ -172,7 +172,7 @@ def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
 
     # Trace each grain along the in-plane growth direction (RK2).
     step = grain_spacing / 6.0
-    max_steps = int(4 * (field.meltpool_width + field.meltpool_depth) / step)
+    max_steps = int(4 * (field['meltpool_width'] + field['meltpool_depth']) / step)
     pts, labels = [], []
     for k, p in enumerate(seeds):
         p = p.copy()
@@ -200,7 +200,7 @@ def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
 
     # Pixel labelling.
     ny = resolution * 2
-    nz = max(int(resolution * field.meltpool_depth / field.meltpool_width * 2), 40)
+    nz = max(int(resolution * field['meltpool_depth'] / field['meltpool_width'] * 2), 40)
     py = np.linspace(y_axis[0], y_axis[-1], ny)
     pz = np.linspace(z_axis[0] * 1.15, 0, nz)
     PY, PZ = np.meshgrid(py, pz)
@@ -224,8 +224,8 @@ def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
         n_labels += ax_seeds.shape[0]
 
     eq_mask = None
-    if field.equiaxed_fraction is not None:
-        phi = RegularGridInterpolator((z_axis, y_axis), np.nan_to_num(field.equiaxed_fraction),
+    if field['equiaxed_fraction'] is not None:
+        phi = RegularGridInterpolator((z_axis, y_axis), np.nan_to_num(field['equiaxed_fraction']),
                                       bounds_error=False, fill_value=0.0)(np.c_[PZ.ravel(), PY.ravel()])
         eq = inside & (phi > FULLY_EQUIAXED_FRACTION)
         if eq.any():
@@ -239,18 +239,18 @@ def _transverse_grains(pool, field, grain_spacing, seed, resolution, idx=None):
 
 
 def _longitudinal_grains(pool, field, grain_spacing, seed, resolution, idx=None):
-    m = field.melted & np.isfinite(field.temperature_gradient)
-    z = field.z[m]
-    gx = field.growth_direction[m, 0]
-    gz = field.growth_direction[m, 2]
-    depth = field.meltpool_depth
+    m = field['melted'] & np.isfinite(field['temperature_gradient'])
+    z = field['z'][m]
+    gx = field['growth_direction'][m, 0]
+    gz = field['growth_direction'][m, 2]
+    depth = field['meltpool_depth']
     # Grain trajectory x(z): dx/dz = gx/gz, capped where growth turns along the scan.
     slope = np.clip(gx / np.maximum(gz, 1e-9), 0, 6.0)
     z_fine = np.linspace(-depth, 0, 400)
     slope_f = np.interp(z_fine, z, slope)
     drift = np.r_[0, np.cumsum(0.5 * (slope_f[1:] + slope_f[:-1]) * np.diff(z_fine))]
 
-    window = 4.0 * max(depth, field.meltpool_width / 2)
+    window = 4.0 * max(depth, field['meltpool_width'] / 2)
     rng = np.random.default_rng(seed)
     x_seeds = np.arange(-drift[-1] - grain_spacing, window + grain_spacing, grain_spacing)
     x_seeds = np.sort(x_seeds + rng.uniform(-0.3, 0.3, x_seeds.size) * grain_spacing)
@@ -266,8 +266,8 @@ def _longitudinal_grains(pool, field, grain_spacing, seed, resolution, idx=None)
     n_labels = x_seeds.size + 1
 
     eq_mask = None
-    if field.equiaxed_fraction is not None:
-        phi = np.interp(PZ, z, np.nan_to_num(field.equiaxed_fraction[m]))
+    if field['equiaxed_fraction'] is not None:
+        phi = np.interp(PZ, z, np.nan_to_num(field['equiaxed_fraction'][m]))
         eq = inside & (phi > FULLY_EQUIAXED_FRACTION)
         if eq.any():
             n0 = micro_constants(pool, idx)['nucleation_density']
@@ -281,7 +281,7 @@ def _longitudinal_grains(pool, field, grain_spacing, seed, resolution, idx=None)
 
 def plot_microstructure(pool, view='transverse', idx=None, grain_spacing=None, seed=0,
                         resolution=160, save_path: Optional[str] = None):
-    """ Schematic grain map. See Solidification.plot_microstructure for the model. """
+    """ Schematic grain map. See MeltPool.plot_microstructure for the model. """
     if view not in ('transverse', 'longitudinal'):
         raise ValueError("view must be 'transverse' or 'longitudinal'.")
     if view == 'transverse':
@@ -289,7 +289,7 @@ def plot_microstructure(pool, view='transverse', idx=None, grain_spacing=None, s
     else:
         field = pool.solidification_front('longitudinal', idx, 60)
     if grain_spacing is None:
-        grain_spacing = field.meltpool_width / 20.0
+        grain_spacing = field['meltpool_width'] / 20.0
 
     if view == 'transverse':
         AX1, AZ, labels, n_labels, outline, eq_mask = _transverse_grains(
@@ -312,7 +312,7 @@ def plot_microstructure(pool, view='transverse', idx=None, grain_spacing=None, s
         ax.set_xlabel('Y (µm)')
         title_view = 'Transverse'
     else:
-        ax.axhline(-field.meltpool_depth * _UM, color='k', lw=1.3)
+        ax.axhline(-field['meltpool_depth'] * _UM, color='k', lw=1.3)
         ax.annotate('', xy=(0.99, -0.16), xytext=(0.84, -0.16), xycoords='axes fraction',
                     arrowprops=dict(arrowstyle='->', color='k', lw=1.4), annotation_clip=False)
         ax.text(0.83, -0.16, 'scan direction', transform=ax.transAxes, ha='right', va='center', fontsize=9)

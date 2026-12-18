@@ -34,20 +34,20 @@ def test_vectorised_field_matches_scalar_solver_and_gradient():
 def test_centreline_solidification_trends():
     pool = MeltPool(MAT, ProcessParameters(250, 1.0, 50e-6))
     f = pool.solidification_front('longitudinal')
-    G, R = f.temperature_gradient[f.melted], f.solidification_rate[f.melted]
+    G, R = f['temperature_gradient'][f['melted']], f['solidification_rate'][f['melted']]
     # R rises from ~0 at the pool bottom to the scan speed at the surface; G falls.
     assert R[0] < 0.1 and R[-1] > 0.95
     assert G[0] > G[-1]
     assert np.all((R >= 0) & (R <= 1.0 + 1e-12))
     # Typical L-PBF cooling rates: 1e5 – 1e8 K/s
-    assert 1e5 < np.nanmean(f.cooling_rate) < 1e8
+    assert 1e5 < np.nanmean(f['cooling_rate']) < 1e8
 
 
 def test_transverse_field_symmetry():
     pool = MeltPool(MAT, ProcessParameters(250, 1.0, 50e-6))
     f = pool.solidification_front('transverse', resolution=30)
-    assert np.allclose(np.nan_to_num(f.temperature_gradient), np.nan_to_num(f.temperature_gradient[:, ::-1]))
-    assert f.melted.any()
+    assert np.allclose(np.nan_to_num(f['temperature_gradient']), np.nan_to_num(f['temperature_gradient'][:, ::-1]))
+    assert f['melted'].any()
 
 
 def test_cet_inversion_roundtrip():
@@ -74,4 +74,4 @@ def test_material_loads_optional_microstructure_constants():
                             'nucleation_density': 1e15})
     pool = MeltPool(m, ProcessParameters(250, 1.0, 50e-6))
     f = pool.solidification_front('longitudinal')
-    assert f.equiaxed_fraction is not None and f.morphology is not None
+    assert f['equiaxed_fraction'] is not None and f['morphology'] is not None

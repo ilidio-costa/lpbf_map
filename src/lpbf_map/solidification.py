@@ -29,12 +29,10 @@ be shallower than MeltPool.depth (which uses the Gladush-Smurov/Eagar-Tsai
 hybrid) in the keyhole regime.
 """
 
-from dataclasses import dataclass, field
-from typing import Optional, Tuple, Dict
+from typing import Callable, Dict, Optional
 
 import numpy as np
 
-from .meltpool import _calculate_eagar_tsai_meltpool_dimensions
 
 # Hunt (1984) morphology limits on the equiaxed volume fraction
 FULLY_COLUMNAR_FRACTION = 0.0066
@@ -106,40 +104,43 @@ def _eagar_tsai_field(x, y, z, laser_power, scan_speed, beam_radius, material_di
     return T.reshape(out_shape)
 
 
-def _trailing_front(y, z, x_grid, laser_power, scan_speed, beam_radius, material_dict,
-                    ambient_temperature, n_bisect=40):
+def gaussian_field(laser_power, scan_speed, beam_radius, material_dict, ambient_temperature=0.0) -> Callable:
+    """ Eagar-Tsai field of a Gaussian beam as a callable field(x, y, z, with_gradient=False). """
+    def field(x, y, z, with_gradient=False):
+        return _eagar_tsai_field(x, y, z, laser_power, scan_speed, beam_radius, material_dict,
+                                 ambient_temperature, with_gradient=with_gradient)
+    return field
+
+
+def final_freezing_front(field: Callable, y, z, x_grid, melting_temperature, n_bisect=40):
     """
-    For each (y, z) point, finds the x position of the trailing T = T_m isotherm
-    (where that point re-solidifies) and evaluates T and grad T there.
+    For each (y, z) point, finds the x position where that point last re-solidifies and evaluates
+    T and grad T there. `field(x, y, z, with_gradient=False)` is the steady temperature field of any
+    source travelling in +x (returns T, or (T, dT/dx, dT/dy, dT/dz) with with_gradient=True).
+
+    The source moves in +x, so a fixed point sees the field from large x to small x; the last freezing
+    is the trailing-most crossing, x_f = min{x : T(x, y, z) >= T_m}. For a Gaussian beam a point melts
+    once and this is the trailing isotherm; under a ring it can melt, freeze and remelt as the leading
+    and trailing arcs pass, and only the last freezing sets the final microstructure.
 
     Returns (melted_mask, peak_temperature, x_front, dTx, dTy, dTz), each with the shape of y.
     """
-    melting_temperature = material_dict['melting_temperature']
     y = np.asarray(y, float)
     z = np.asarray(z, float)
     shape = y.shape
     yf, zf = y.ravel(), z.ravel()
+    n_x = x_grid.size
 
-    T_scan = _eagar_tsai_field(x_grid[None, :], yf[:, None], zf[:, None], laser_power, scan_speed,
-                               beam_radius, material_dict, ambient_temperature)
-    i_peak = np.argmax(T_scan, axis=1)
-    T_peak = T_scan[np.arange(yf.size), i_peak]
+    T_scan = field(x_grid[None, :], yf[:, None], zf[:, None])
+    T_peak = T_scan.max(axis=1)
     melted = T_peak >= melting_temperature
 
-    # Bracket: last node behind the peak that is still solid, and the node after it.
-    idx = np.arange(x_grid.size)[None, :]
-    below = (T_scan < melting_temperature) & (idx < i_peak[:, None])
-    j = np.where(below.any(axis=1), x_grid.size - 1 - np.argmax(below[:, ::-1], axis=1), 0)
-    j = np.minimum(j, x_grid.size - 2)
-    lo = x_grid[j].copy()
-    hi = x_grid[j + 1].copy()
-
+    j = np.clip(np.argmax(T_scan >= melting_temperature, axis=1), 1, n_x - 1)   # first melted node
+    lo, hi = x_grid[j - 1].copy(), x_grid[j].copy()                              # T(lo) < T_m <= T(hi)
     m = melted
     for _ in range(n_bisect):
         mid = 0.5 * (lo[m] + hi[m])
-        T_mid = _eagar_tsai_field(mid, yf[m], zf[m], laser_power, scan_speed, beam_radius,
-                                  material_dict, ambient_temperature)
-        hot = T_mid >= melting_temperature
+        hot = field(mid, yf[m], zf[m]) >= melting_temperature
         hi_m, lo_m = hi[m], lo[m]
         hi_m[hot] = mid[hot]
         lo_m[~hot] = mid[~hot]
@@ -147,16 +148,14 @@ def _trailing_front(y, z, x_grid, laser_power, scan_speed, beam_radius, material
 
     x_front = np.full(yf.size, np.nan)
     x_front[m] = 0.5 * (lo[m] + hi[m])
-    dTx = np.full(yf.size, np.nan)
-    dTy = np.full(yf.size, np.nan)
-    dTz = np.full(yf.size, np.nan)
+    grads = [np.full(yf.size, np.nan) for _ in range(3)]
     if m.any():
-        _, gx, gy, gz = _eagar_tsai_field(x_front[m], yf[m], zf[m], laser_power, scan_speed, beam_radius,
-                                          material_dict, ambient_temperature, with_gradient=True)
-        dTx[m], dTy[m], dTz[m] = gx, gy, gz
+        _, gx, gy, gz = field(x_front[m], yf[m], zf[m], with_gradient=True)
+        for arr, val in zip(grads, (gx, gy, gz)):
+            arr[m] = val
 
-    return (melted.reshape(shape), T_peak.reshape(shape), x_front.reshape(shape), dTx.reshape(shape),
-            dTy.reshape(shape), dTz.reshape(shape))
+    r = lambda a: a.reshape(shape)
+    return r(melted), r(T_peak), r(x_front), r(grads[0]), r(grads[1]), r(grads[2])
 
 
 ## =========================== Microstructure laws ===================== ##
@@ -199,80 +198,35 @@ def characteristic_spacing(cooling_rate, coefficient, exponent):
         return coefficient * np.asarray(cooling_rate, float) ** (-exponent)
 
 
-## ============================ Result containers ====================== ##
-
-@dataclass
-class SolidificationField:
-    """
-    Solidification conditions over a 2D section of the solidified track.
-
-    For view='transverse' the section is the y–z plane (grid axes: z rows, y columns).
-    For view='longitudinal' the data is 1D along depth on the centreline (y = 0).
-    Arrays are NaN outside the melted region.
-    """
-    view: str
-    y: np.ndarray
-    z: np.ndarray
-    melted: np.ndarray
-    x_front: np.ndarray
-    temperature_gradient: np.ndarray
-    solidification_rate: np.ndarray
-    cooling_rate: np.ndarray
-    growth_direction: np.ndarray           # (..., 3) unit vector (x, y, z)
-    equiaxed_fraction: Optional[np.ndarray] = None
-    characteristic_spacing: Optional[np.ndarray] = None
-    peak_temperature: Optional[np.ndarray] = None
-    melting_temperature: float = 0.0
-    meltpool_width: float = 0.0
-    meltpool_depth: float = 0.0
-
-    @property
-    def morphology_factor(self) -> np.ndarray:
-        """ G/R [K·s/m²]: high → planar/cellular, low → dendritic. """
-        with np.errstate(divide='ignore', invalid='ignore'):
-            return self.temperature_gradient / self.solidification_rate
-
-    @property
-    def morphology(self) -> Optional[np.ndarray]:
-        """ 0 = columnar, 1 = mixed, 2 = equiaxed (Hunt limits); None without CET constants. """
-        if self.equiaxed_fraction is None:
-            return None
-        phi = self.equiaxed_fraction
-        out = np.full(phi.shape, np.nan)
-        out[phi < FULLY_COLUMNAR_FRACTION] = 0
-        out[(phi >= FULLY_COLUMNAR_FRACTION) & (phi <= FULLY_EQUIAXED_FRACTION)] = 1
-        out[phi > FULLY_EQUIAXED_FRACTION] = 2
-        return out
-
-
-## ============================== Main object ========================== ##
-
-## ===================== Functions used by MeltPool ===================== ##
-# MeltPool exposes these as properties (temperature_gradient, solidification_rate, cooling_rate, ...)
-# and methods (solidification_front, plot_microstructure, ...); they are not meant to be called directly.
+## ===================== Shared by MeltPool and RingMeltPool ============ ##
+# Both pools expose these through the same properties (temperature_gradient, solidification_rate,
+# cooling_rate, ...) and methods (solidification_front, plot_microstructure, ...); each pool only
+# supplies its own temperature field and pool extent.
+#
+# A solidification front is a plain dict:
+#   view                    'transverse' (y–z section, arrays shaped (z rows, y columns))
+#                           or 'longitudinal' (1D along depth on the centreline y = 0)
+#   y, z, melted, x_front   point coordinates, melted mask, x of the last freezing [m]
+#   temperature_gradient    G [K/m]
+#   solidification_rate     R [m/s]
+#   cooling_rate            G·R [K/s]
+#   morphology_factor       G/R [K·s/m²]
+#   growth_direction        (..., 3) unit vector (x, y, z)
+#   equiaxed_fraction       phi, or None without CET constants
+#   morphology              0 columnar / 1 mixed / 2 equiaxed (Hunt limits), or None
+#   characteristic_spacing  cell / dendrite arm spacing [m], or None without constants
+#   peak_temperature        peak T reached at each point [K]
+#   melting_temperature, meltpool_width, meltpool_depth   scalars used by the plots
+# Arrays are NaN outside the melted region.
 
 SUMMARY_KEYS = ('G_mean', 'G_max', 'R_mean', 'cooling_rate_mean', 'cooling_rate_max',
                 'morphology_factor_mean', 'equiaxed_fraction_mean', 'spacing_mean')
 
 
-def _point_inputs(pool, idx: Optional[tuple]):
-    mat = {prop: pool.get_property(prop, idx) for prop in
-           ['density', 'specific_heat', 'thermal_conductivity', 'melting_temperature',
-            'boiling_temperature', 'absorptivity', 'thermal_diffusivity']}
-    return (mat, pool.get_property('laser_power', idx), pool.get_property('scan_speed', idx),
-            pool.get_property('beam_radius', idx), pool.get_property('ambient_temperature', idx))
-
-
-def micro_constants(pool, idx: Optional[tuple]) -> dict:
-    """ Optional CET / spacing constants of the Material at a grid point (None when absent). """
+def micro_constants(pool, idx: Optional[tuple] = None) -> dict:
+    """ Optional CET / spacing constants of the Material (None when absent). """
     return {name: pool.get_property(name, idx) for name in
             ['cet_coefficient', 'cet_exponent', 'nucleation_density', 'spacing_coefficient', 'spacing_exponent']}
-
-
-def _require_index(pool, idx):
-    if pool.is_vectorized and idx is None:
-        raise ValueError("MeltPool is vectorised: pass idx=(i, j, ...) to select a grid point.")
-    return idx if pool.is_vectorized else None
 
 
 def _derive(scan_speed, dTx, dTy, dTz, consts):
@@ -292,78 +246,86 @@ def _derive(scan_speed, dTx, dTy, dTz, consts):
     return G, R, cooling, direction, phi, spacing
 
 
-def transverse_field(pool, idx: Optional[tuple] = None, resolution: int = 60) -> SolidificationField:
-    """ Solidification conditions over the transverse (y–z) section; each point where the trailing isotherm passes it. """
-    idx = _require_index(pool, idx)
-    mat, P, v, r, T0 = _point_inputs(pool, idx)
-    consts = micro_constants(pool, idx)
-    length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
-        P, v, r, mat, ambient_temperature=T0, resolution=250)
-    if width <= 0 or depth <= 0:
-        raise ValueError("No melt pool forms at these conditions (Eagar-Tsai peak < melting temperature).")
-
-    y_axis = np.linspace(0.0, 0.5 * width * 1.04, resolution // 2 + 1)
-    z_axis = np.linspace(-depth * 1.04, 0.0, resolution)
-    Y, Z = np.meshgrid(y_axis, z_axis)
-    x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
-    melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(Y, Z, x_grid, P, v, r, mat, T0)
-
-    def mirror(a, sign=1.0):   # mirror about y = 0 (dT/dy is odd in y)
-        left = a[:, :0:-1] if sign == 1.0 else sign * a[:, :0:-1]
-        return np.concatenate([left, a], axis=1)
-    Y, Z = mirror(Y, -1.0), mirror(Z)
-    melted, x_front, T_peak = mirror(melted), mirror(x_front), mirror(T_peak)
-    dTx, dTy, dTz = mirror(dTx), mirror(dTy, -1.0), mirror(dTz)
-
-    G, R, cooling, direction, phi, spacing = _derive(v, dTx, dTy, dTz, consts)
-    return SolidificationField('transverse', Y, Z, melted, x_front, G, R, cooling, direction, phi, spacing,
-                               peak_temperature=T_peak, melting_temperature=mat['melting_temperature'],
-                               meltpool_width=width, meltpool_depth=depth)
+def _morphology(phi):
+    if phi is None:
+        return None
+    out = np.full(phi.shape, np.nan)
+    out[phi < FULLY_COLUMNAR_FRACTION] = 0
+    out[(phi >= FULLY_COLUMNAR_FRACTION) & (phi <= FULLY_EQUIAXED_FRACTION)] = 1
+    out[phi > FULLY_EQUIAXED_FRACTION] = 2
+    return out
 
 
-def centreline_field(pool, idx: Optional[tuple] = None, n_points: int = 40) -> SolidificationField:
-    """ Solidification conditions along depth on the track centreline (y = 0, longitudinal plane). """
-    if idx is None:
-        idx = _require_index(pool, idx)
-    mat, P, v, r, T0 = _point_inputs(pool, idx)
-    consts = micro_constants(pool, idx)
-    length, width, depth, x_tail, x_head = _calculate_eagar_tsai_meltpool_dimensions(
-        P, v, r, mat, ambient_temperature=T0, resolution=250)
-    if width <= 0 or depth <= 0:
-        nan = np.full(n_points, np.nan)
-        return SolidificationField('longitudinal', np.zeros(n_points), nan, np.zeros(n_points, bool), nan,
-                                   nan, nan, nan, np.full((n_points, 3), np.nan))
-    z = np.sort(-depth * 0.5 * (1 + np.cos(np.linspace(0.02, 1.0, n_points) * np.pi))[::-1])  # dense near bottom
-    y = np.zeros_like(z)
-    x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
-    melted, T_peak, x_front, dTx, dTy, dTz = _trailing_front(y, z, x_grid, P, v, r, mat, T0)
-    G, R, cooling, direction, phi, spacing = _derive(v, dTx, dTy, dTz, consts)
-    return SolidificationField('longitudinal', y, z, melted, x_front, G, R, cooling, direction, phi, spacing,
-                               peak_temperature=T_peak, melting_temperature=mat['melting_temperature'],
-                               meltpool_width=width, meltpool_depth=depth)
+def _front_dict(view, y, z, melted, x_front, T_peak, dTx, dTy, dTz, scan_speed, consts,
+                melting_temperature, width, depth) -> dict:
+    G, R, cooling, direction, phi, spacing = _derive(scan_speed, dTx, dTy, dTz, consts)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        morphology_factor = G / R
+    return {'view': view, 'y': y, 'z': z, 'melted': melted, 'x_front': x_front,
+            'temperature_gradient': G, 'solidification_rate': R, 'cooling_rate': cooling,
+            'morphology_factor': morphology_factor, 'growth_direction': direction,
+            'equiaxed_fraction': phi, 'morphology': _morphology(phi), 'characteristic_spacing': spacing,
+            'peak_temperature': T_peak, 'melting_temperature': float(melting_temperature),
+            'meltpool_width': float(width), 'meltpool_depth': float(depth)}
 
 
-def solidification_summary(pool, n_points: int = 30) -> Dict[str, np.ndarray]:
+def solidification_front(field: Callable, scan_speed, melting_temperature, consts, *, x_tail, x_head,
+                         width, depth, centreline_depth=None, view='transverse', resolution=60) -> dict:
     """
-    Per-grid-point statistics along the centreline solidification front (arrays of MeltPool.shape):
-    G_mean, G_max (pool bottom), R_mean, cooling_rate_mean, cooling_rate_max, morphology_factor_mean,
-    and equiaxed_fraction_mean / spacing_mean when the Material carries the constants.
+    Solidification conditions where each point of a section last freezes, for any steady source.
+
+    field:            callable field(x, y, z, with_gradient=False), source travelling in +x
+    x_tail, x_head:   x extent of the melt pool [m] (the scan grid runs from just behind x_tail to x_head)
+    width, depth:     pool width and maximum depth [m]
+    centreline_depth: melt depth at y = 0 [m] for view='longitudinal' (defaults to depth; a ring pool
+                      can be shallower, or unmelted, on its centreline)
+    view:             'transverse' (y–z section, mirrored about y = 0) or 'longitudinal' (depth at y = 0)
     """
-    shape = pool.shape
-    out = {k: np.full(shape, np.nan) for k in SUMMARY_KEYS}
-    for idx in (list(np.ndindex(shape)) if len(shape) else [None]):
-        f = centreline_field(pool, idx, n_points)
-        if not np.any(f.melted):
-            continue
-        key = idx if idx is not None else ()
-        G, R, Tdot = f.temperature_gradient, f.solidification_rate, f.cooling_rate
-        out['G_mean'][key], out['G_max'][key] = np.nanmean(G), np.nanmax(G)
-        out['R_mean'][key] = np.nanmean(R)
-        out['cooling_rate_mean'][key], out['cooling_rate_max'][key] = np.nanmean(Tdot), np.nanmax(Tdot)
-        with np.errstate(divide='ignore', invalid='ignore'):
-            out['morphology_factor_mean'][key] = np.nanmean(np.where(R > 0, G / R, np.nan))
-        if f.equiaxed_fraction is not None:
-            out['equiaxed_fraction_mean'][key] = np.nanmean(f.equiaxed_fraction)
-        if f.characteristic_spacing is not None:
-            out['spacing_mean'][key] = np.nanmean(f.characteristic_spacing)
+    if width <= 0 or depth <= 0:
+        raise ValueError("No melt pool forms at these conditions.")
+    length = x_head - x_tail
+    x_grid = np.linspace(x_tail - 0.05 * length, x_head, 160)
+
+    if view == 'transverse':
+        y_axis = np.linspace(0.0, 0.5 * width * 1.04, resolution // 2 + 1)
+        z_axis = np.linspace(-depth * 1.04, 0.0, resolution)
+        Y, Z = np.meshgrid(y_axis, z_axis)
+        melted, T_peak, x_front, dTx, dTy, dTz = final_freezing_front(field, Y, Z, x_grid, melting_temperature)
+
+        def mirror(a, sign=1.0):   # mirror about y = 0 (dT/dy is odd in y)
+            return np.concatenate([sign * a[:, :0:-1], a], axis=1)
+        Y, Z = mirror(Y, -1.0), mirror(Z)
+        melted = np.concatenate([melted[:, :0:-1], melted], axis=1)
+        x_front, T_peak = mirror(x_front), mirror(T_peak)
+        dTx, dTy, dTz = mirror(dTx), mirror(dTy, -1.0), mirror(dTz)
+    elif view == 'longitudinal':
+        d0 = depth if centreline_depth is None else centreline_depth
+        if d0 <= 0:
+            raise ValueError("The centreline (y = 0) does not melt: no longitudinal section to show.")
+        Z = np.sort(-d0 * 0.5 * (1 + np.cos(np.linspace(0.02, 1.0, resolution) * np.pi)))  # dense near bottom
+        Y = np.zeros_like(Z)
+        melted, T_peak, x_front, dTx, dTy, dTz = final_freezing_front(field, Y, Z, x_grid, melting_temperature)
+    else:
+        raise ValueError("view must be 'transverse' or 'longitudinal'.")
+
+    return _front_dict(view, Y, Z, melted, x_front, T_peak, dTx, dTy, dTz, scan_speed, consts,
+                       melting_temperature, width, depth)
+
+
+def front_statistics(front: dict) -> Dict[str, float]:
+    """ Means and maxima of G, R, G·R, G/R (and phi, spacing when available) over the melted points. """
+    out = {k: float('nan') for k in SUMMARY_KEYS}
+    ok = front['melted'] & np.isfinite(front['temperature_gradient'])
+    if not ok.any():
+        return out
+    G, R, C = front['temperature_gradient'][ok], front['solidification_rate'][ok], front['cooling_rate'][ok]
+    out['G_mean'], out['G_max'] = float(np.mean(G)), float(np.max(G))
+    out['R_mean'] = float(np.mean(R))
+    out['cooling_rate_mean'], out['cooling_rate_max'] = float(np.mean(C)), float(np.max(C))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        out['morphology_factor_mean'] = float(np.nanmean(np.where(R > 0, G / R, np.nan)))
+    if front['equiaxed_fraction'] is not None:
+        out['equiaxed_fraction_mean'] = float(np.nanmean(front['equiaxed_fraction'][ok]))
+    if front['characteristic_spacing'] is not None:
+        out['spacing_mean'] = float(np.nanmean(front['characteristic_spacing'][ok]))
     return out

@@ -15,15 +15,80 @@ DEFECT_COLORS = {
     4: '#3a7bd5',
 }
 
+# Region drawing style shared by every map (`style` argument):
+#   'smooth' — each defect mask is blurred with a Gaussian filter (sigma = 1 grid cell) and filled above 0.5,
+#              giving curved boundaries that read well next to experimental points; the boundary position
+#              is interpolated, so it is only as good as the grid spacing.
+#   'voxel'  — every grid point is drawn as a flat cell centred on it, showing exactly what was computed.
+STYLES = ('smooth', 'voxel')
+
+
+def _check_style(style):
+    if style not in STYLES:
+        raise ValueError(f"style must be one of {STYLES}, got {style!r}.")
+
+
+def _cell_corners(A: np.ndarray) -> np.ndarray:
+    """ Corners (n+1, m+1) of the cells centred on a structured 2D grid A (n, m), extrapolated at the edges. """
+    A = np.asarray(A, float)
+    if A.shape[0] > 1:
+        A = np.vstack([2 * A[:1] - A[1:2], A, 2 * A[-1:] - A[-2:-1]])
+    else:
+        A = np.vstack([A, A, A])
+    if A.shape[1] > 1:
+        A = np.hstack([2 * A[:, :1] - A[:, 1:2], A, 2 * A[:, -1:] - A[:, -2:-1]])
+    else:
+        A = np.hstack([A, A, A])
+    return 0.25 * (A[:-1, :-1] + A[1:, :-1] + A[:-1, 1:] + A[1:, 1:])
+
+
+def _fill_mask(ax, x_grid, y_grid, mask, color, style='smooth', alpha=0.9, outline=False):
+    """ Fills the region where mask is true, in the chosen style (2D axes). """
+    _check_style(style)
+    mask = np.asarray(mask, bool)
+    if not mask.any():
+        return
+    if style == 'smooth':
+        smoothed = gaussian_filter(mask.astype(float), sigma=1.0)
+        ax.contourf(x_grid, y_grid, smoothed, levels=[0.5, 2.0], colors=[color], alpha=alpha)
+        if outline:
+            ax.contour(x_grid, y_grid, smoothed, levels=[0.5], colors=[color], linewidths=2.0)
+    else:
+        ax.pcolormesh(_cell_corners(x_grid), _cell_corners(y_grid), np.ma.masked_where(~mask, np.ones(mask.shape)),
+                      cmap=mcolors.ListedColormap([color]), vmin=0, vmax=1, alpha=alpha, shading='flat',
+                      edgecolors=color if outline else 'face', linewidth=0.3 if outline else 0)
+
+
+def _fill_mask_3d(ax, x_grid, y_grid, mask, color, z_offset, style='smooth', alpha=0.9):
+    """ Same as _fill_mask on a horizontal plane z = z_offset of a 3D axes. """
+    _check_style(style)
+    mask = np.asarray(mask, bool)
+    if not mask.any():
+        return
+    if style == 'smooth':
+        smoothed = gaussian_filter(mask.astype(float), sigma=1.0)
+        ax.contourf(x_grid, y_grid, smoothed, levels=[0.5, 2.0], colors=[color], alpha=alpha,
+                    zdir='z', offset=z_offset)
+    else:
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        X, Y = _cell_corners(x_grid), _cell_corners(y_grid)
+        quads = [[(X[i, j], Y[i, j], z_offset), (X[i + 1, j], Y[i + 1, j], z_offset),
+                  (X[i + 1, j + 1], Y[i + 1, j + 1], z_offset), (X[i, j + 1], Y[i, j + 1], z_offset)]
+                 for i, j in zip(*np.nonzero(mask))]
+        ax.add_collection3d(Poly3DCollection(quads, facecolors=color, edgecolors=color, linewidths=0.2,
+                                             alpha=alpha))
+
+
 def plot_2d_printability_map(x_grid: np.ndarray, y_grid: np.ndarray,
                              defect_map: np.ndarray, defect_labels: Dict[int, str],
                              x_label: str = "Scanning Velocity (m/s)",
                              y_label: str = "Laser Power (W)",
                              title: str = "L-PBF Printability Map\nDeterministic Defect Boundaries",
-                             save_path: Optional[str] = None):
+                             save_path: Optional[str] = None, style: str = 'smooth'):
     """
     Renders the Printability Space Map as a 2D plot.
-    Uses Gaussian-smoothed masks to avoid interpolation bugs between distinct integer categories.
+    style='smooth' fills Gaussian-smoothed masks (curved boundaries, no interpolation between integer
+    categories); style='voxel' draws one flat cell per grid point.
 
     Args:
         x_grid:        2D array of values for the horizontal axis.
@@ -33,7 +98,9 @@ def plot_2d_printability_map(x_grid: np.ndarray, y_grid: np.ndarray,
         x_label:       Label for the horizontal axis.
         y_label:       Label for the vertical axis.
         save_path:     Optional file path to save the figure.
+        style:         'smooth' or 'voxel' (see STYLES).
     """
+    _check_style(style)
     fig, ax = plt.subplots(figsize=(10, 8))
 
     colors_dict = DEFECT_COLORS
@@ -41,16 +108,7 @@ def plot_2d_printability_map(x_grid: np.ndarray, y_grid: np.ndarray,
     unique_ids = sorted(list(defect_labels.keys()))
 
     for uid in unique_ids:
-        color = colors_dict.get(uid, '#333333')
-
-        # 1. Create rigid binary mask
-        binary_mask = (defect_map == uid).astype(float)
-
-        # 2. Smooth to create gradient boundaries
-        smoothed_mask = gaussian_filter(binary_mask, sigma=1.0)
-
-        # 3. Contour at the 50% threshold
-        ax.contourf(x_grid, y_grid, smoothed_mask, levels=[0.5, 2.0], colors=[color], alpha=0.9)
+        _fill_mask(ax, x_grid, y_grid, defect_map == uid, colors_dict.get(uid, '#333333'), style)
 
     ax.set_title(title, fontsize=16, fontweight='bold')
     ax.set_xlabel(x_label, fontsize=14)
@@ -74,10 +132,12 @@ def plot_individual_defects_map(x_grid: np.ndarray, y_grid: np.ndarray,
                                 individual_maps: Dict[int, np.ndarray], defect_labels: Dict[int, str],
                                 x_label: str = "Scanning Velocity (m/s)",
                                 y_label: str = "Laser Power (W)",
-                                save_path: Optional[str] = None):
+                                save_path: Optional[str] = None, style: str = 'smooth'):
     """
     Renders an array of subplots where each subplot isolates and visualizes a single defect criterion.
+    style: 'smooth' or 'voxel' (see STYLES).
     """
+    _check_style(style)
     unique_ids = [uid for uid in defect_labels.keys() if uid != 0 and uid in individual_maps]
     unique_ids = sorted(unique_ids)
     n_defects = len(unique_ids)
@@ -114,8 +174,7 @@ def plot_individual_defects_map(x_grid: np.ndarray, y_grid: np.ndarray,
         binary_mask = (defect_slice == uid).astype(float)
         
         if np.sum(binary_mask) > 0:
-            smoothed_mask = gaussian_filter(binary_mask, sigma=1.0)
-            ax.contourf(x_grid, y_grid, smoothed_mask, levels=[0.5, 2.0], colors=[color], alpha=0.9)
+            _fill_mask(ax, x_grid, y_grid, binary_mask > 0, color, style)
         else:
             ax.text(0.5, 0.5, "No Defects Triggered", horizontalalignment='center', verticalalignment='center', transform=ax.transAxes, color='gray', fontsize=12)
             
@@ -138,11 +197,13 @@ def plot_3d_safe_zone_evolution(x_grid: np.ndarray, y_grid: np.ndarray, z_grid: 
                                 defect_labels: Dict[int, str],
                                 x_label: str = "Scanning Velocity (m/s)",
                                 y_label: str = "Laser Power (W)",
-                                save_path: Optional[str] = None):
+                                save_path: Optional[str] = None, style: str = 'smooth'):
     """
     Plots a 3D deterministic map showing the evolution of the Safe Zone.
     Extracts 2D slices along the Z-axis. Base layer shows all defects, higher layers show only the safe zone.
+    style: 'smooth' or 'voxel' (see STYLES).
     """
+    _check_style(style)
     fig = plt.figure(figsize=(10, 8))
     ax = fig.add_subplot(111, projection='3d')
     
@@ -194,18 +255,11 @@ def plot_3d_safe_zone_evolution(x_grid: np.ndarray, y_grid: np.ndarray, z_grid: 
             # Base layer: plot all defects
             for uid in unique_ids:
                 color = colors_dict.get(uid, '#333333')
-                binary_mask = (defect_slice == uid).astype(float)
-                if np.sum(binary_mask) == 0: continue
-                smoothed_mask = gaussian_filter(binary_mask, sigma=1.0)
-                ax.contourf(x_slice, y_slice, smoothed_mask, levels=[0.5, 2.0], 
-                            colors=[color], alpha=0.9, zdir='z', offset=z_plot_offset)
+                _fill_mask_3d(ax, x_slice, y_slice, defect_slice == uid, color, z_plot_offset, style)
         else:
             # Higher layers: plot safe zone only
-            binary_mask = (defect_slice == 0).astype(float)
-            if np.sum(binary_mask) > 0:
-                smoothed_mask = gaussian_filter(binary_mask, sigma=1.0)
-                ax.contourf(x_slice, y_slice, smoothed_mask, levels=[0.5, 2.0], 
-                            colors=[colors_dict[0]], alpha=0.35, zdir='z', offset=z_plot_offset)
+            _fill_mask_3d(ax, x_slice, y_slice, defect_slice == 0, colors_dict[0], z_plot_offset, style,
+                          alpha=0.35)
 
     ax.set_title(f"Safe Zone Evolution vs {z_label.split('(')[0]}", fontsize=14, pad=20)
     ax.set_xlabel(x_label, fontsize=12, labelpad=10)
@@ -227,10 +281,12 @@ def plot_criterion_sweep_map(x_grid: np.ndarray, y_grid: np.ndarray,
                              sweep_maps: dict, criterion_name: str,
                              x_label: str = "Scanning Velocity (m/s)",
                              y_label: str = "Laser Power (W)",
-                             save_path: str = None):
+                             save_path: str = None, style: str = 'smooth'):
     """
     Plots a stair-like parameter sweep map for a specific criterion evaluated across multiple thresholds.
+    style: 'smooth' or 'voxel' (see STYLES).
     """
+    _check_style(style)
     fig, ax = plt.subplots(figsize=(8, 8))
     
     thresholds = sorted(list(sweep_maps.keys()))
@@ -247,14 +303,7 @@ def plot_criterion_sweep_map(x_grid: np.ndarray, y_grid: np.ndarray,
         if np.sum(binary_mask) == 0:
             continue
             
-        from scipy.ndimage import gaussian_filter
-        smoothed_mask = gaussian_filter(binary_mask, sigma=1.0)
-        
-        # Plot filled contour
-        ax.contourf(x_grid, y_grid, smoothed_mask, levels=[0.5, 2.0], colors=[colors[idx]], alpha=0.6)
-        
-        # Plot outline contour
-        ax.contour(x_grid, y_grid, smoothed_mask, levels=[0.5], colors=[colors[idx]], linewidths=2.0)
+        _fill_mask(ax, x_grid, y_grid, binary_mask > 0, colors[idx], style, alpha=0.6, outline=True)
         
     ax.set_box_aspect(1)
     ax.set_title(f"{criterion_name} Parameter Sweep", fontsize=16, fontweight='bold')
@@ -273,13 +322,21 @@ def plot_criterion_sweep_map(x_grid: np.ndarray, y_grid: np.ndarray,
 
 
 def plot_value_map(x_grid, y_grid, values, threshold=None, title='', x_label='', y_label='', unit='',
-                   save_path: Optional[str] = None):
-    """ Filled contours of a continuous criterion value, with the threshold drawn as a dashed line. """
+                   save_path: Optional[str] = None, style: str = 'smooth'):
+    """
+    Map of a continuous value with the threshold drawn as a dashed line.
+    style='smooth' → filled contours (25 levels); style='voxel' → one flat cell per grid point.
+    """
+    _check_style(style)
     fig, ax = plt.subplots(figsize=(7.5, 5.5))
     finite = np.isfinite(values)
     if not finite.any():
         raise ValueError("No finite values to plot (missing material data?).")
-    cf = ax.contourf(x_grid, y_grid, np.where(finite, values, np.nan), levels=25, cmap='inferno')
+    if style == 'smooth':
+        cf = ax.contourf(x_grid, y_grid, np.where(finite, values, np.nan), levels=25, cmap='inferno')
+    else:
+        cf = ax.pcolormesh(_cell_corners(x_grid), _cell_corners(y_grid), np.ma.masked_invalid(values),
+                           cmap='inferno', shading='flat')
     fig.colorbar(cf, ax=ax).set_label(unit)
     if threshold is not None and np.nanmin(values) < threshold < np.nanmax(values):
         cs = ax.contour(x_grid, y_grid, values, levels=[threshold], colors='w', linewidths=1.5, linestyles='--')
